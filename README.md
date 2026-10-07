@@ -58,6 +58,8 @@ Living PRD 是一个遵循 [Agent Skills](https://agentskills.io/) 规范的 Ski
 
 ## 快速开始
 
+**在线 Demo**：[https://zlx0071.github.io/living-prd/](https://zlx0071.github.io/living-prd/) —— 无需安装，直接点击体验样例工作区的可交互原型。
+
 ### 安装
 
 ```bash
