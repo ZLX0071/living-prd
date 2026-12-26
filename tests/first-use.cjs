@@ -1,5 +1,5 @@
 // Pass the installed skill directory to exercise its packaged files. Never writes to it.
-const { chromium } = require('playwright');
+const {launch,viewport} = require('./engine.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -29,9 +29,9 @@ async function run() {
     server = spawn(process.execPath,['runtime/server/server.mjs'],{cwd,env:{...process.env,PORT:'0'}});
     const [data] = await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{ throw Error('server stopped'); })]);
     const base = data.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-    browser = await chromium.launch({channel:'chrome'});
+    browser = await launch();
     for (const width of [390,1440]) {
-      const page = await browser.newPage({viewport:{width,height:900}});
+      const page = await browser.newPage(viewport(width));
       const errors = [];
       page.on('pageerror',error=>errors.push(error.message));
       page.setDefaultTimeout(10000);
@@ -68,11 +68,20 @@ async function run() {
       const before = read(file);
       const position = {x:width===390 ? 80 : 460, y:80};
       await page.click('#annotate-button');
-      await page.click('.annotation-overlay',{position});
+      await page.locator('.annotation-overlay')[width===390?'tap':'click']({position});
       await page.fill('#note-title','取消测试');
+      // Escape and Cancel must both allow the author to keep typing.
+      for (const cancel of [()=>page.keyboard.press('Escape'),()=>page.click('#note-cancel')]) {
+        page.once('dialog',d=>d.dismiss());
+        await cancel();
+        assert.ok(await page.isVisible('#note-dialog'));
+        assert.equal(await page.inputValue('#note-title'),'取消测试');
+      }
+      page.once('dialog',d=>d.accept());
       await page.click('#note-cancel');
+      assert.ok(await page.isHidden('#note-dialog'));
       assert.equal(read(file),before);
-      await page.click('.annotation-overlay',{position});
+      await page.locator('.annotation-overlay')[width===390?'tap':'click']({position});
       await page.fill('#note-title','    ');
       await page.click('#note-save');
       assert.ok(await page.isVisible('#note-dialog'));
@@ -118,6 +127,11 @@ async function run() {
       assert.equal(await page.inputValue('#feedback-message'),'过期结论');
       assert.equal(await page.isDisabled('#feedback-save'),true);
       assert.equal(read(file),JSON.stringify(newer));
+      page.once('dialog',d=>d.dismiss());
+      await page.click('#feedback-cancel');
+      assert.ok(await page.isVisible('#feedback-dialog'));
+      assert.equal(await page.inputValue('#feedback-message'),'过期结论');
+      page.once('dialog',d=>d.accept());
       await page.click('#feedback-cancel');
       await page.locator('#review-state').filter({hasText:'反馈待处理'}).waitFor();
       await page.reload();

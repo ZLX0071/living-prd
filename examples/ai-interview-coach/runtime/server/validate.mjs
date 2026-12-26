@@ -2,8 +2,10 @@ import { checkDemo, selectedFiles } from './demo.mjs';
 import { checkReferences } from '../public/trace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openFeedback, reviewState, assertAnnotations, loadManifest, safeRelative, workspace } from './lib.mjs';
+import { recipientData, openFeedback, reviewState, assertAnnotations, loadManifest, safeRelative, workspace } from './lib.mjs';
 
+const recipient = process.argv.includes('--recipient');
+const delivery = recipient || process.argv.includes('--delivery');
 const errors = [];
 let manifest;
 try {
@@ -87,7 +89,7 @@ else {
 }
 
 // Draft validation remains available before the first functional module exists.
-if (process.argv.includes('--delivery')) {
+if (delivery) {
   if (plan?.hidden !== true) errors.push('G5: 隐藏计划模块后再交付');
   const business = manifest.modules.filter(m => (m.kind ?? 'prd') === 'prd' && m.pages.length);
   if (!business.length) errors.push('G5: 尚无绑定原型的正式模块');
@@ -104,7 +106,7 @@ const inspectFiles = process.argv.includes('--evidence-file');
 if (inspectFiles && (source?.mode !== 'demo' || source.evidenceVersion !== 1)) {
   errors.push('--evidence-file 需要启用证据编号的 Demo 工作区');
 }
-if (source?.mode === 'demo' && (process.argv.includes('--delivery') || inspectFiles)) {
+if (source?.mode === 'demo' && (delivery || inspectFiles)) {
   const read = file => fs.readFileSync(safeRelative(file).absolute, 'utf8');
   try {
     const evidence = read('shaping/00-code-evidence.md');
@@ -153,7 +155,7 @@ for (const page of manifest.pages || []) {
   try {
     const annotations = JSON.parse(fs.readFileSync(safeRelative(page.annotationFile).absolute, 'utf8'));
     assertAnnotations(page, annotations);
-    if (process.argv.includes('--delivery')) {
+    if (delivery) {
       for (const note of openFeedback(annotations.annotations)) errors.push('G5: 反馈未关闭 ' + page.id + ' / ' + note.id);
     }
     const owner = manifest.modules.find(m => m.id === page.moduleId);
@@ -173,16 +175,26 @@ for (const relation of manifest.relations || []) {
   if (!pages.has(relation.from) || !pages.has(relation.to)) errors.push(`Relation ${relation.id} references a missing page`);
 }
 
-if (manifest.product.revision && (process.argv.includes('--review') || process.argv.includes('--delivery'))) {
-  for (const id of manifest.product.revision.affected) {
+if (manifest.product.revision && (process.argv.includes('--review') || delivery)) {
+  const { affected, reissue } = manifest.product.revision;
+  const ids = reissue ? new Set([...Object.keys(reissue.baseline),...manifest.modules.map(m => m.id)]) : affected;
+  for (const id of ids) {
     try {
-      const review = reviewState(manifest, manifest.modules.find(m => m.id === id));
+      const mod = manifest.modules.find(m => m.id === id);
+      if (!mod) throw Error('原版模块缺失，请核对影响范围');
+      const review = reviewState(manifest,mod);
+      if (review.drift) errors.push('G5: 未列入影响范围的变化 ' + id);
+      if (review.missingFeedback && delivery) errors.push('G5: 客户反馈未登记或未解决 ' + reissue.ticket);
       if (process.argv.includes('--review')) console.log(id, review.digest, review.label);
-      if (process.argv.includes('--delivery') && !review.current) errors.push('G5: 本版待复核 ' + id);
+      if (delivery && affected.includes(id) && !review.current) errors.push('G5: 本版待复核 ' + id);
     } catch (error) { errors.push(id + ': ' + error.message); }
   }
 }
 
+if (recipient && !errors.length) {
+  try { recipientData(manifest); }
+  catch (error) { errors.push('对外预检：' + error.message); }
+}
 if (errors.length) {
   console.error(errors.map((item) => `- ${item}`).join('\n'));
   process.exit(1);

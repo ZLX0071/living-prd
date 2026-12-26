@@ -17,6 +17,7 @@
 </style>
 <title>错题本</title></head>
 <body><div id="app"></div><script type="module">
+import { rememberPractice } from '../shared/practice.js';
 import { mount, shell } from '../shared/components.js';
 const nav = [
   { href: './prep-home.html', label: '准备', pageId: 'prep-home' },
@@ -75,6 +76,6 @@ toggle.onclick = () => {
   document.querySelectorAll('.count').forEach((node,i) => node.textContent = [pending,mastered][i].children.length + ' 题');
 };
 document.querySelectorAll('.m-actions a').forEach(link => {
-  link.onclick = () => sessionStorage.setItem('living-prd:practice', link.closest('article').querySelector('.m-title').textContent);
+  link.onclick = () => rememberPractice(link.closest('article').querySelector('.m-title').textContent);
 });
 </script></body></html>

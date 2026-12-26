@@ -68,7 +68,10 @@ export function openDocument() {
   dialog.onclose = () => {
     if (location.hash === '#doc') history.replaceState(null, '', location.pathname + location.search);
     dialog.remove();
-    document.querySelector('#show-doc').focus({preventScroll:true});
+    // The close event may run after the user already focused the answer field.
+    if (document.activeElement === document.body) {
+      document.querySelector('#show-doc').focus({preventScroll:true});
+    }
   };
   dialog.showModal();
   refresh();

@@ -34,6 +34,12 @@ Living PRD 是一个遵循 [Agent Skills](https://agentskills.io/) 规范的 Ski
 
 先在定型摘要记录待审版本和决定，后续逐关追加到板块计划。退回时保留原因，规则变更后只重审受影响的交付物。生成文件或自动化通过不代表用户批准。
 
+**验收和归档**。用 [验收与恢复流程](references/acceptance.md) 将已交付的文件、验收项、遗留问题、签收记录和工作区绑定。脚本支持 prepare、freeze、verify 和 restore。内部档案包含评审信息，不能当作对外材料。
+
+**收到客户反馈**。离线网页中带版本和功能编号的公开标注可展开“反馈此项”。复制定位信息后通过原渠道反馈。产品经理在原版工作区副本运行 [二次交付命令](references/authoring-workflow.md#客户反馈与二次交付)，先预览影响再应用。新版首页展示公开变更说明，内部意见和工单号保留在本机。
+
+**给外部读者**。完成 G5 后，在导出菜单选择“预览对外交付”。单个离线 HTML 汇总全部可见正式 PRD、静态原型截图和明确标为公开的标注。旧标注默认不公开，已解决的意见也不会自动公开。内部复制、下载和资料包保留完整讨论。下载前按[交付流程](references/authoring-workflow.md#对外交付)检查正文与截图。
+
 **多人评审**。在“对照原型 → 页面标注 → 处理反馈”中回复、解决或重开。未关闭讨论会阻断最终交付。保存冲突时对照只读新版与草稿，合并后再保存。浏览器草稿不会自动跨会话恢复。交接前更新计划并核对[协作流程](references/authoring-workflow.md#协作评审与交接)。导出会包含署名和讨论内容。
 
 **已有项目改需求**。在原工作区续做，先读决定和审核记录。按[版本迭代流程](references/authoring-workflow.md#版本迭代)登记受影响模块，用 `npm run validate -- --review` 查看本版待复核项。确认后再导出，核对文档、截图和标注的版本。旧工作区升级前先备份，不要重新初始化覆盖内容。
@@ -175,6 +181,8 @@ npm run dev
 
 ## 工作区结构
 
+另有[出片 v2.2 暂存示例](examples/shortlist/README.md)，可单独体验个人设备授权、刷新恢复和过期清理。
+
 ```
 <workspace>/
 ├── living-prd.json           # 唯一索引，管理模块、页面、关系和坐标
@@ -251,3 +259,22 @@ living-prd/
 ## 许可
 
 MIT。基于开源项目 [interaction-prd](https://github.com/comeonzhj/interaction-prd)（MIT）二次开发而来，版权声明见 [LICENSE](LICENSE)。
+
+## 对外预检
+
+新版工作区在根目录运行 `npm run validate -- --recipient`，完成 G5 校验后按浏览器预览的公开范围检查正文、标注和摘要。旧项目仍须显式运行 `npm run validate -- --delivery`，旧版可能忽略新参数。预检不生成截图，最终要在导出窗口逐页查看。离线网页可勾选“原尺寸查看”，在截图内滚动阅读细节，取消后恢复适合页面的宽度。详见[对外交付流程](references/authoring-workflow.md#对外交付)。
+
+## 仓库维护与本地打包
+
+
+在仓库根运行 `python3 tests/release.py ../living-prd-local.zip`。需要 Git、Python 3.9+、Node、npm、Chrome、可被 Node 解析的 Playwright 和已缓存的 npm 依赖。新文件先加入 Git 索引。脚本复制已跟踪文件的当前内容，在临时目录构建 Skill，解压后验证两种入口、首次使用、选片与子路径站点。只在测试通过且源文件保持一致后写入新 ZIP，已有路径会拒绝覆盖。缺少离线依赖时会报错。包内含 Skill、参考资料、模板和工具，示例和测试留在仓库。
+
+维护者可从可信工作区执行 `node <仓库目录>/tests/next_review.mjs` 查看待复核的阶段。该工具只读，维护流程见 AGENTS.md。项目维护侧的自动验收不会改变 Skill 使用者的审核权限。
+
+### 跨浏览器验收
+
+默认使用本机 Chrome。可重复传入 `--browser`，例如 `python3 tests/release.py ../living-prd-mobile.zip --browser chrome --browser webkit`。支持 chrome、webkit、firefox，需预先安装与 Playwright 匹配的浏览器。任一指定引擎启动或验收失败均不生成新包。单独复测时可用 `TEST_BROWSER=webkit node tests/first-use.cjs`。
+
+浏览器测试覆盖 320、390、1440 宽度及 568×320 横屏。窄屏启用触控，Chrome 与 WebKit 额外启用移动视口。Firefox 使用触控桌面视口。模拟不能覆盖真机软键盘、安全区域或操作系统的下载提示。WebKit 测试结果和 Safari 实机检查分开记录。
+
+面向 main 的 PR、main 更新和手动触发均可运行 [自动验收](.github/workflows/acceptance.yml)。它先准备依赖，再用 Chrome、WebKit 和 Firefox 运行同一套打包检查。验收会用独立浏览器上下文打开刚下载的 HTML，拦截联网请求并核对目录、截图、标注和返回路径。全部通过后，Actions 保留安装包、SHA256SUMS 和受测提交号 7 天。下载并解开外层附件，校验内层 living-prd.zip 后使用。此流程不会合并、部署或代替产品评审。

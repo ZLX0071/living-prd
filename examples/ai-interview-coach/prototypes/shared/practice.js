@@ -14,6 +14,15 @@ const questions = [
 const $ = selector => document.querySelector(selector);
 const lengthOf = value => [...value.trim()].length;
 
+const params = new URLSearchParams(location.search);
+const preview = params.has('capture') || params.has('canvas');
+
+export function rememberPractice(mode) {
+  if (preview) return;
+  try { sessionStorage.setItem('living-prd:practice',mode); }
+  catch { /* Continue with the default example when storage is unavailable. */ }
+}
+
 export function prepare() {
   const jd = $('#jd-textarea');
   const hint = $('#generate-hint');
@@ -45,7 +54,7 @@ export function prepare() {
       li.textContent = question;
       card.querySelector('ol').append(li);
     }
-    card.querySelector('a').onclick = () => sessionStorage.setItem('living-prd:practice', 'start');
+    card.querySelector('a').onclick = () => rememberPractice('start');
     $('#sample-list')?.remove();
     $('.stack').prepend(card);
     hint.textContent = '已生成 10 道示例题';
@@ -54,8 +63,13 @@ export function prepare() {
 }
 
 export function interview() {
-  const mode = sessionStorage.getItem('living-prd:practice');
-  sessionStorage.removeItem('living-prd:practice');
+  let mode;
+  if (!preview) {
+    try {
+      mode = sessionStorage.getItem('living-prd:practice');
+      sessionStorage.removeItem('living-prd:practice');
+    } catch { /* The standalone demo still works without storage. */ }
+  }
   const single = mode && mode !== 'start';
   let index = mode ? 0 : 2;
   let hints = 2;

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const example = fileURLToPath(new URL('../examples/ai-interview-coach/', import.meta.url));
 
@@ -17,7 +17,7 @@ function fixture(t) {
 }
 
 test('template and example use the same server', () => {
-  for (const file of ['lib.mjs', 'server.mjs', 'validate.mjs', 'demo.mjs']) {
+  for (const file of ['lib.mjs', 'server.mjs', 'validate.mjs', 'demo.mjs', 'reissue.mjs']) {
     assert.equal(fs.readFileSync(path.join(example, 'runtime/server', file), 'utf8'),
       fs.readFileSync(new URL('../assets/runtime/runtime/server/' + file, import.meta.url), 'utf8'));
   }
@@ -201,4 +201,109 @@ test('feedback needs an explicit resolution, reopening blocks G5', t => {
   assert.match(check('--delivery').stderr,/反馈未关闭/);
   note.feedback.push({...entry,message:' '});
   assert.match(check().stderr,/Invalid feedback/);
+});
+
+test('recipient preview requires G5 and excludes private review and workspace fields', async t=>{
+  const cwd = fixture(t);
+  const server = spawn(process.execPath,['runtime/server/server.mjs'],{cwd,env:{...process.env,PORT:'0'}});
+  t.after(async()=>{ if (server.kill()) await once(server,'exit'); });
+  const [log] = await once(server.stdout,'data',{signal:AbortSignal.timeout(5000)});
+  const url = new URL('/api/delivery',log.toString().trim().split(' ').at(-1));
+  const file = path.join(cwd,'annotations/interview-session.json');
+  const notes = JSON.parse(fs.readFileSync(file));
+  Object.assign(notes.annotations[0],{status:'resolved',external:true,feedback:[
+    {action:'resolve',author:'review@example.invalid',message:'PRIVATE_REPLY',at:'2026-12-26T03:00:00Z'}
+  ]});
+  notes.annotations[1].content='PRIVATE_NOTE';
+  fs.writeFileSync(file,JSON.stringify(notes));
+  const prd = path.join(cwd,'prd/06-mock-interview.md');
+  fs.appendFileSync(prd,'\n<!-- internal -->\nPRIVATE_COST\n<!-- /internal -->\n');
+  const preflight = () => spawnSync(process.execPath,['runtime/server/validate.mjs','--recipient'],{cwd,encoding:'utf8'});
+  assert.equal(preflight().status,0);
+  const res = await fetch(url);
+  assert.equal(res.status,200);
+  const data = await res.json();
+  assert.equal(data.modules.length,7);
+  assert.equal(data.modules.flatMap(m=>m.pages).length,5);
+  assert.equal(data.modules.flatMap(m=>m.pages.flatMap(p=>p.notes)).length,1);
+  assert.doesNotMatch(JSON.stringify(data),/PRIVATE_|review@example|a-int-session|shaping\/05|"feedback":|"author":/);
+  fs.appendFileSync(prd,'user@example.invalid');
+  const rejected = preflight();
+  assert.equal(rejected.status,1);
+  assert.match(rejected.stderr,/mock-interview.*疑似/);
+  assert.doesNotMatch(rejected.stderr,/user@example/);
+  const blocked = await fetch(url);
+  assert.equal(blocked.status,400);
+  assert.doesNotMatch(await blocked.text(),/user@example/);
+  const manifestFile = path.join(cwd,'living-prd.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile));
+  manifest.modules.find(m=>m.id==='plan').hidden=false;
+  fs.writeFileSync(manifestFile,JSON.stringify(manifest));
+  assert.match(preflight().stderr,/隐藏计划/);
+  assert.match(await (await fetch(url)).text(),/交付检查未通过/);
+});
+
+test('customer follow-up binds the issued note, protects carried work and requires new confirmation', async t => {
+  const cwd = fixture(t);
+  const run = (...args) => spawnSync(process.execPath,args,{cwd,encoding:'utf8'});
+  const manifestFile = path.join(cwd,'living-prd.json');
+  const save = m => fs.writeFileSync(manifestFile,JSON.stringify(m));
+  const base = JSON.parse(fs.readFileSync(manifestFile));
+  base.product.revision = {id:'v2.0',simulated:true,affected:['plan']};
+  const {reviewState,loadManifest} = await import(pathToFileURL(path.join(cwd,'runtime/server/lib.mjs')));
+  const plan = base.modules.find(m=>m.id==='plan');
+  plan.reviewedDigest = reviewState(base,plan).digest;
+  save(base);
+  const notesFile = path.join(cwd,'annotations/interview-session.json');
+  const notes = JSON.parse(fs.readFileSync(notesFile));
+  const item = notes.annotations[0];
+  item.requirementId='F-int-01';
+  const writeNotes = () => fs.writeFileSync(notesFile,JSON.stringify(notes));
+  writeNotes();
+  const args = ['runtime/server/reissue.mjs','--from','v2.0','--to','v2.1','--ticket','FB-01',
+    '--page','interview-session','--number','1','--rule','F-int-01','--summary','明确计时规则','--affected','foundation'];
+  const check = () => run('runtime/server/validate.mjs','--delivery');
+  const original = fs.readFileSync(manifestFile,'utf8');
+  assert.equal(run(...args).status,0);
+  const title = base.pages.find(p=>p.id==='interview-session').title;
+  assert.equal(run(...args.map(v=>v==='interview-session'?title:v)).status,0);
+  for (const [before,after] of [['v2.0','v1'],['v2.1','v2.0'],['1','2'],['F-int-01','F-int-02'],['明确计时规则','test@example.invalid']]) {
+    assert.equal(run(...args.map(v=>v===before?after:v),'--apply').status,1);
+  }
+  assert.equal(fs.readFileSync(manifestFile,'utf8'),original);
+  assert.equal(run(...args,'--apply').status,0);
+  const next = loadManifest();
+  assert.equal(next.modules.find(m=>m.id==='plan').hidden,false);
+  assert.equal(next.modules.find(m=>m.id==='mock-interview').status,'draft');
+  const confirm = () => {
+    for (const m of next.modules.filter(m=>next.product.revision.affected.includes(m.id))) {
+      m.status='approved';
+      if (m.id==='plan') m.hidden=true;
+      m.reviewedDigest = reviewState(next,m).digest;
+    }
+    save(next);
+  };
+  confirm();
+  assert.match(check().stderr,/客户反馈未登记/);
+  const reply = {author:'模拟客户',message:'计时',action:'reply',from:'v2.0',ticket:'FB-01',at:new Date().toISOString()};
+  item.feedback=[reply];
+  writeNotes();
+  assert.match(check().stderr,/反馈未关闭/);
+  item.feedback.push({...reply,action:'resolve'});
+  item.status='resolved';
+  writeNotes();
+  assert.match(check().stderr,/待复核 mock-interview/);
+  confirm();
+  assert.equal(check().status,0);
+  const retry = args.map(v=>v==='v2.0'?'v2.1':v==='v2.1'?'v2.2':v);
+  assert.match(run(...retry).stderr,/已使用/);
+  assert.equal(run(...retry.map(v=>v==='FB-01'?'FB-02':v)).status,0);
+  const metric = path.join(cwd,'prd/04-metrics-and-north-star.md');
+  const content = fs.readFileSync(metric);
+  fs.appendFileSync(metric,'未复核变化');
+  assert.match(check().stderr,/未列入影响范围的变化 metrics/);
+  fs.writeFileSync(metric,content);
+  next.product.revision.reissue.summary='改动公开说明';
+  save(next);
+  assert.match(check().stderr,/待复核 plan/);
 });

@@ -1,3 +1,4 @@
+import { checkText, publicPrd, publicNotes } from '../public/delivery.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -71,6 +72,22 @@ export function assertManifest(manifest) {
       revision.affected.some(id => !manifest.modules.some(m => m.id === id)))) {
     throw new Error('product.revision 需要版本 id 和不重复的受影响模块 affected');
   }
+  const follow = revision?.reissue;
+  if (follow !== undefined) {
+    const key = v => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/.test(v);
+    const page = manifest.pages.find(p => p.id === follow?.page);
+    const owner = manifest.modules.find(m => m.id === page?.moduleId);
+    if (!follow || !key(follow.from) || !key(follow.ticket) ||
+        !Array.isArray(follow.history) || follow.history.at(-1)?.version !== follow.from ||
+        follow.history.some(h => !key(h?.version) || h.version === revision.id || h.ticket === follow.ticket) ||
+        typeof follow.summary !== 'string' || !follow.summary.trim() || follow.summary.length > 240 ||
+        !owner || owner.hidden || (owner.kind ?? 'prd') !== 'prd' ||
+        !revision.affected.includes('plan') || !revision.affected.includes(owner.id) ||
+        !Number.isSafeInteger(follow.number) || follow.number < 1 || !follow.rule || !follow.noteId ||
+        !follow.baseline || typeof follow.baseline !== 'object' || Array.isArray(follow.baseline)) {
+      throw Error('二次交付需要有效的来源版本、反馈定位、公开摘要和原版记录');
+    }
+  }
   const owners = new Map();
   for (const module of manifest.modules) {
     if (!/^(prd|reference|shaping)\/.+\.md$/.test(module.prd) || !Array.isArray(module.pages)) throw new Error(`Invalid prd or pages for ${module.id}`);
@@ -99,6 +116,7 @@ export function assertAnnotations(page, annotations) {
     if (!annotation || typeof annotation.id !== 'string' || !annotation.id.trim()) throw new Error('Invalid annotation id');
     if (!Number.isSafeInteger(annotation.number) || annotation.number < 1) errors.push(`Invalid annotation number on ${page.id}`);
     if (annotation.status !== undefined && !['active', 'resolved'].includes(annotation.status)) errors.push(`Invalid annotation status on ${page.id}`);
+    if (annotation.external !== undefined && typeof annotation.external !== 'boolean') errors.push('Invalid external flag on ' + annotation.id);
     if (annotation.feedback !== undefined) {
       if (!Array.isArray(annotation.feedback)) throw Error('Expected feedback array');
       let status;
@@ -134,20 +152,59 @@ export function reviewState(manifest, module) {
   if (pages.length) {
     files.push(...[...editablePaths(manifest)].filter(f => f.startsWith('prototypes/shared/')).sort());
   }
+  const follow = revision?.reissue;
+  let missingFeedback = false;
   const pending = pages.flatMap(page => {
     const notes = JSON.parse(fs.readFileSync(assertEditable(page.annotationFile, manifest), 'utf8'));
     assertAnnotations(page, notes);
+    if (follow?.page === page.id) {
+      const item = notes.annotations.find(n => n.id === follow.noteId && n.external === true &&
+        n.number === follow.number && n.requirementId === follow.rule);
+      const start = item?.feedback?.findIndex(e => e.ticket === follow.ticket && e.from === follow.from &&
+        ['reply','reopen'].includes(e.action)) ?? -1;
+      missingFeedback = start < 0 || !item.feedback.slice(start + 1).some(e => e.action === 'resolve');
+    }
     return openFeedback(notes.annotations);
   }).length;
   const { status, reviewedDigest, hidden, ...scope } = module;
-  const digest = createHash('sha256').update(JSON.stringify([
-    revision?.id, Boolean(revision?.simulated), scope, pages.map(({canvas, ...page}) => page), relations,
-    files.map(f => [f, fs.readFileSync(assertEditable(f, manifest), 'utf8')])
-  ])).digest('hex');
+  const inputs = [scope,pages.map(({canvas,...page}) => page),relations,
+    files.map(f => [f,fs.readFileSync(assertEditable(f,manifest),'utf8')])];
+  const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const fingerprint = hash([Boolean(hidden),...inputs]);
+  const digest = hash([revision?.id, Boolean(revision?.simulated), ...inputs,
+    ...(follow ? [follow,Boolean(hidden && module.id !== 'plan')] : [])]);
   const affected = revision?.affected.includes(module.id);
-  const current = !pending && status === 'approved' && (!affected || digest === reviewedDigest);
+  const drift = Boolean(follow && !affected && follow.baseline[module.id] !== fingerprint);
+  const current = !pending && !drift && !missingFeedback && status === 'approved' && (!affected || digest === reviewedDigest);
   const version = revision ? `版本 ${revision.id} · ${revision.simulated ? '模拟评审 · ' : ''}${current ? (affected ? '本版已确认' : '沿用原确认') : '待复核'}` : '';
-  const label = [version, pending ? pending + ' 条反馈待处理' : ''].filter(Boolean).join(' · ');
+  const label = [version, drift ? '未列入影响范围的变化' : '', missingFeedback ? '客户反馈未登记或未解决' : '', pending ? pending + ' 条反馈待处理' : ''].filter(Boolean).join(' · ');
   const token = createHash('sha256').update(JSON.stringify([manifest, digest])).digest('hex');
-  return { digest, current, label, token };
+  return { digest, current, label, token, fingerprint, drift, missingFeedback };
+}
+
+// Both CLI preflight and the live preview use this exact public projection.
+export function recipientData(manifest) {
+  let omitted = 0;
+  const modules = manifest.modules.filter(m => (m.kind ?? 'prd') === 'prd' && !m.hidden).map(m => {
+    if (!m.prd.startsWith('prd/') || m.prd === 'prd/00-plan.md') throw Error('请核对正式文档路径');
+    const review = reviewState(manifest,m);
+    if (!review.current) throw Error(m.id + ' 待复核');
+    const read = file => fs.readFileSync(assertEditable(file,manifest),'utf8');
+    const prd = publicPrd(read(m.prd),m.id);
+    const pages = m.pages.map(id => {
+      const page = manifest.pages.find(p => p.id === id);
+      const items = JSON.parse(read(page.annotationFile)).annotations;
+      const notes = publicNotes(prd,items,id);
+      omitted += items.length - notes.length;
+      const { width, height } = page.viewport;
+      return { title:checkText(page.title,id), file:page.file, viewport:{width,height}, notes };
+    });
+    return { title:checkText(m.title,m.id), prd, pages, token:review.token };
+  });
+  if (!modules.some(m => m.pages.length)) throw Error('没有可交付的正式原型');
+  const { name,revision } = manifest.product;
+  const change = revision?.reissue;
+  if (change?.summary.includes(change.ticket)) throw Error('请从公开摘要移除内部反馈编号');
+  const update = change ? { from:change.from, summary:checkText(change.summary,'公开变更摘要') } : null;
+  return { name:checkText(name,'产品名'),update,version:revision?.id || '',simulated:revision?.simulated === true,modules,omitted };
 }

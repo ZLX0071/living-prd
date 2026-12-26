@@ -431,8 +431,8 @@ def initialize(args: argparse.Namespace) -> None:
             files[relative] = item.read_bytes()
     for required_file in (
         "package.json", "runtime/server/server.mjs", "runtime/server/lib.mjs",
-        "runtime/server/validate.mjs", "runtime/server/demo.mjs", "runtime/public/index.html", "runtime/public/app.js",
-        "runtime/public/export-markdown.mjs", "runtime/public/trace.mjs", "runtime/public/styles.css",
+        "runtime/server/reissue.mjs", "runtime/server/validate.mjs", "runtime/server/demo.mjs", "runtime/public/index.html", "runtime/public/app.js",
+        "runtime/public/delivery.mjs", "runtime/public/export-markdown.mjs", "runtime/public/trace.mjs", "runtime/public/styles.css",
         "prototypes/shared/components.js", "prototypes/shared/tokens.css",
         "prototypes/pages/components.html", "prototypes/pages/states.html",
         "annotations/components.json", "annotations/states.json",
