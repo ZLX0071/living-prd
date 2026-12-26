@@ -3,47 +3,111 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Living PRD · 在线 Demo</title>
+<title>Living PRD · AI 面试陪练演示</title>
 <style>
-  :root { --paper:#fafafa; --hairline:#ebebeb; --ink:#171717; --secondary:#4d4d4d; --muted:#666; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.7 Inter,ui-sans-serif,system-ui,"Segoe UI",sans-serif; }
-  main { max-width:880px; margin:0 auto; padding:72px 24px 96px; }
-  .eyebrow { font:11px ui-monospace,Consolas,monospace; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
-  h1 { margin:12px 0 10px; font-size:44px; letter-spacing:-.04em; font-weight:450; }
-  .lead { color:var(--secondary); max-width:620px; margin:0 0 40px; }
-  h2 { font-size:18px; margin:36px 0 14px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:12px; }
-  a.card { display:block; padding:16px 18px; border:1px solid var(--hairline); border-radius:6px; background:#fff; color:var(--ink); text-decoration:none; transition:border-color .15s; }
-  a.card:hover { border-color:#8a8a8a; }
-  a.card strong { display:block; margin-bottom:4px; }
-  a.card span { font-size:12px; color:var(--muted); }
-  .install { display:inline-block; margin-top:8px; padding:10px 14px; border:1px solid var(--hairline); border-radius:6px; background:#fff; font:13px ui-monospace,Consolas,monospace; }
-  .note { color:var(--muted); font-size:12px; margin-top:28px; }
-  a.text { color:var(--ink); }
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.65 system-ui,sans-serif; color:#171717; background:#fafafa }
+  main { max-width:1200px; margin:auto; padding:0 4% 48px }
+  header,footer,.controls,.install,.card { display:flex; align-items:center; justify-content:space-between; gap:12px }
+  header,footer { padding:22px 0; font-size:14px }
+  header { border-bottom:1px solid #ddd }
+  a { color:inherit; text-underline-offset:4px }
+  header strong { font-size:18px; letter-spacing:-.04em }
+  .brand { font:600 13px monospace; padding:7px; background:#171717; color:white; margin-right:10px; border-radius:4px }
+  .intro { display:grid; grid-template-columns:4fr 6fr; gap:5%; align-items:center; padding:58px 0 }
+  small,.num { color:#666; font:12px/1.5 ui-monospace,monospace; letter-spacing:.06em }
+  h1 { margin:14px 0; font-size:clamp(36px,4.1vw,60px); letter-spacing:-.05em; line-height:1.2; font-weight:550 }
+  p { margin:16px 0 26px; color:#555; max-width:26em }
+  .cta,button { display:inline-block; font:inherit; font-size:14px; padding:10px 16px; border:1px solid #ddd; background:white; color:inherit; text-decoration:none; border-radius:6px; cursor:pointer }
+  .cta,button[aria-pressed=true] { background:#171717; border-color:#171717; color:white }
+  figure { margin:0; min-width:0 }
+  img { display:block; width:100%; aspect-ratio:1.6; object-fit:cover; object-position:top; border:1px solid #ddd; border-radius:6px }
+  .zoom { position:relative; display:block; cursor:zoom-in }
+  .zoom span { position:absolute; bottom:10px; right:10px; padding:4px 10px; background:#171717e6; color:white; font-size:12px; border-radius:5px }
+  .zoom:hover span,.zoom:focus-visible span { background:#194aad }
+  .controls { margin-top:12px; justify-content:center; gap:6px }
+  .controls button { padding:7px 14px; font-size:13px }
+  h2 { margin:0; padding:20px 0; border-top:1px solid #ccc; font-size:20px; font-weight:550 }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:36px; margin-bottom:36px }
+  .card { border-top:1px solid #e6e6e6; padding:17px 6px; text-decoration:none; justify-content:start }
+  .card::after { content:"↗"; margin-left:auto }
+  .card:hover,button:hover { border-color:#171717 }
+  .card:hover strong { text-decoration:underline; text-underline-offset:4px }
+  .card span:last-child { color:#666; font-size:13px }
+  .card strong { display:block; font-weight:550; font-size:16px; color:#171717 }
+  .install { background:white; border:1px solid #ddd; border-radius:6px; padding:12px 16px; flex-wrap:wrap }
+  code { overflow-wrap:anywhere }
+  footer { color:#666; font-size:12px }
+  @media(max-width:780px) {
+    .intro,.grid { grid-template-columns:1fr }
+    .intro { padding:36px 0; gap:28px }
+    main { padding-inline:18px }
+    .controls button { padding:9px 12px }
+  }
 </style>
 </head>
 <body>
 <main>
-  <div class="eyebrow">Living PRD · Interactive Demo</div>
-  <h1>活文档 PRD 工作区</h1>
-  <p class="lead">这是用 Living PRD Skill 完整走完 G0–G5 产出的「AI 面试陪练」工作区原型：岗位准备 → AI 考官追问式模拟面试 → 评分报告 → 错题重练。以下页面为可交互原型（演示数据），完整 PRD 文档见 GitHub 仓库。</p>
-
-  <h2>功能模块原型</h2>
-  <div class="grid">
-    <a class="card" href="examples/ai-interview-coach/prototypes/pages/prep-home.html"><strong>01 · 岗位准备</strong><span>JD 粘贴、AI 题单生成、进度总览</span></a>
-    <a class="card" href="examples/ai-interview-coach/prototypes/pages/interview-session.html"><strong>02 · 模拟面试</strong><span>考官发问、追问机制、提示与计时</span></a>
-    <a class="card" href="examples/ai-interview-coach/prototypes/pages/interview-states.html"><strong>02b · 面试边界状态</strong><span>次数用尽、网络错误、退出确认</span></a>
-    <a class="card" href="examples/ai-interview-coach/prototypes/pages/report-detail.html"><strong>03 · 练习报告</strong><span>四维评分、原话引用、改进动作</span></a>
-    <a class="card" href="examples/ai-interview-coach/prototypes/pages/mistake-book.html"><strong>03b · 错题本</strong><span>低分自动入本、一键重练</span></a>
-    <a class="card" href="examples/ai-interview-coach/prototypes/pages/components.html"><strong>参考 · 组件展示</strong><span>共享组件基线</span></a>
-    <a class="card" href="examples/ai-interview-coach/prototypes/pages/states.html"><strong>参考 · 状态展示</strong><span>全局边界状态</span></a>
-  </div>
-
-  <h2>安装这个 Skill</h2>
-  <div class="install">npx skills add ZLX0071/living-prd</div>
-
-  <p class="note">文档与源码见 <a class="text" href="https://github.com/ZLX0071/living-prd">github.com/ZLX0071/living-prd</a> · MIT License</p>
+  <header><strong><span class="brand">LP</span>Living PRD</strong><a href="https://github.com/ZLX0071/living-prd">GitHub ↗</a></header>
+  <section class="intro">
+    <div>
+      <small>PRODUCT DEMO　/　01</small>
+      <h1>AI 面试陪练</h1>
+      <p>从岗位准备到错题重练，体验一份可以操作的产品需求文档。切换预览，查看本地工作区的三种视图。</p>
+      <a class="cta" href="examples/ai-interview-coach/prototypes/pages/prep-home.html">开始体验　→</a>
+    </div>
+    <figure>
+      <a class="zoom" href="docs/images/05-prototype-compare.png" target="_blank" rel="noopener">
+        <img id="preview" src="docs/images/05-prototype-compare.png" alt="原型对照">
+        <span>查看原图 ↗</span>
+      </a>
+      <figcaption class="controls">
+        <button aria-pressed="false" data-image="01-document-view">文档阅读</button>
+        <button aria-pressed="true" data-image="05-prototype-compare">原型对照</button>
+        <button aria-pressed="false" data-image="08-global-canvas">全局画布</button>
+      </figcaption>
+    </figure>
+  </section>
+  <h2>体验流程</h2>
+  <div class="grid" id="flow"></div>
+  <h2>状态与组件</h2>
+  <div class="grid" id="reference"></div>
+  <h2>安装 Living PRD Skill</h2>
+  <div class="install"><code>npx skills add ZLX0071/living-prd</code><button id="copy">复制命令</button></div>
+  <footer>本地演示使用预设题目和固定报告，不调用 AI 服务。<span>MIT License</span></footer>
 </main>
+<script>
+const pages = [
+  ['prep-home','岗位准备','填写岗位信息，生成 10 道示例题'],
+  ['interview-session','模拟面试','作答、查看提示与倒计时'],
+  ['report-detail','练习报告','查看四维评分与改进建议'],
+  ['mistake-book','错题本','重练低分题，更新掌握状态'],
+  ['interview-states','面试边界状态','次数用尽、网络错误与退出确认'],
+  ['components','组件展示','按钮、输入框、评分和进度'],
+  ['states','全局状态','加载、空状态与异常反馈']
+];
+pages.forEach(([id,title,summary],index) => {
+  const link = document.createElement('a');
+  link.href = 'examples/ai-interview-coach/prototypes/pages/' + id + '.html';
+  link.className = 'card';
+  link.innerHTML = '<span class="num">0' + (index+1) + '</span><span><strong>' + title + '</strong>' + summary + '</span>';
+  document.getElementById(index < 4 ? 'flow' : 'reference').append(link);
+});
+const controls = document.querySelectorAll('[data-image]');
+controls.forEach(button => button.onclick = () => {
+  controls.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+  const preview = document.querySelector('#preview');
+  preview.src = 'docs/images/' + button.dataset.image + '.png';
+  preview.alt = button.textContent;
+  preview.closest("a").href = preview.src;
+});
+document.querySelector('#copy').onclick = async event => {
+  const command = document.querySelector('code').textContent;
+  try {
+    await navigator.clipboard.writeText(command);
+    event.target.textContent = '已复制';
+  } catch { prompt('请手动复制命令',command); }
+};
+</script>
 </body>
 </html>

@@ -84,4 +84,12 @@ mount(shell({ active: 'report-detail', nav, content: `
     <a class="button" href="./prep-home.html" data-nav="prep-home">返回准备</a>
   </div>
 </main>` }));
+const copy = document.querySelector('.report-actions button');
+copy.onclick = async () => {
+  const summary = '面试陪练 · 示例报告 72/100 · ' + [...document.querySelectorAll('.scorebar .label')].map(node => node.textContent).join(' · ');
+  try {
+    await navigator.clipboard.writeText(summary);
+    copy.textContent = '已复制摘要';
+  } catch { prompt('请手动复制摘要', summary); }
+};
 </script></body></html>

@@ -2,7 +2,7 @@ import { marked } from '/vendor/marked.js';
 import mermaid from '/vendor/mermaid.js';
 import { buildFeishuNotionMarkdown } from './export-markdown.mjs';
 
-mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'loose' });
+mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'strict' });
 
 const state = { manifest: null, module: null, page: null, view: 'document', annotations: [], annotate: false, showAnnotations: false, selectedAnnotation: null, frame: null, prototypeExpanded: false, inspectorTab: 'prd', inspectorOpen: true, currentMarkdown: '', zoom: .6, canvasPositions: new Map(), snapshots: new Map(), editorDirty: false };
 const $ = (selector) => document.querySelector(selector);
@@ -21,14 +21,16 @@ async function getFile(path) {
   return result.content;
 }
 
-async function saveFile(path, content) {
-  await api('/api/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content }) });
+async function saveFile(path, content, expectedContent) {
+  await api('/api/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content, expectedContent }) });
   state.snapshots.set(path, content);
   setStatus(`已保存 ${path}`);
 }
 
 function setStatus(message) { $('#save-state').textContent = message; }
-function toast(message) { const node = $('#toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => node.classList.remove('show'), 2400); }
+function toast(message) {
+  if ($('#export-dialog').open) { $('#export-status').textContent = message; return; }
+  const node = $('#toast'); node.textContent = message; node.classList.add('show'); clearTimeout(toast.timer); toast.timer = setTimeout(() => node.classList.remove('show'), 2400); }
 
 async function boot() {
   state.manifest = await api('/api/manifest');
@@ -72,17 +74,37 @@ function renderNav() {
     if (!modules.length) return '';
     return `<section class="nav-section"><div class="nav-section-title">${group.title}</div>${modules.map((module) => `<button class="nav-item" data-module="${module.id}"><span class="nav-index">${escapeHtml(moduleNavNumber(module))}</span><span>${escapeHtml(module.title)}</span></button>`).join('')}</section>`;
   }).join('');
-  $$('.nav-item').forEach((button) => button.addEventListener('click', () => selectModule(button.dataset.module)));
+  $$('.nav-item').forEach((button) => button.addEventListener('click', async () => {
+    closeMenu();
+    setView('document');
+    $('#compare-button').disabled = true;
+    window.scrollTo(0, 0);
+    await selectModule(button.dataset.module);
+  }));
   updateProcessToggle();
+}
+
+// Preserve formatting in the comparison even when another editor writes compact JSON.
+async function saveManifest(next) {
+  const path = 'living-prd.json';
+  const {content} = await api('/api/file?path=' + path);
+  if (JSON.stringify(JSON.parse(content)) !== JSON.stringify(state.manifest)) {
+    throw Error('项目结构已更新，请等待同步后再试');
+  }
+  await saveFile(path, JSON.stringify(next, null, 2) + '\n', content);
 }
 
 async function toggleProcessModules() {
   const processModules = state.manifest.modules.filter((module) => module.kind === 'process');
   if (!processModules.length) return;
   const hide = processModules.some((module) => !module.hidden);
+  const nextManifest = structuredClone(state.manifest);
+  for (const item of nextManifest.modules) if (item.kind === 'process') item.hidden = hide;
+  try { await saveManifest(nextManifest); }
+  catch (error) { toast(error.message); return; }
   processModules.forEach((module) => { module.hidden = hide; });
-  await saveFile('living-prd.json', `${JSON.stringify(state.manifest, null, 2)}\n`);
   renderNav();
+  $('.nav-item[data-module="' + CSS.escape(state.module.id) + '"]')?.classList.add('active');
   if (state.module?.kind === 'process' && state.module.hidden) {
     const next = firstVisibleModule();
     if (next) await selectModule(next.id);
@@ -94,7 +116,12 @@ async function selectModule(id) {
   state.module = state.manifest.modules.find((item) => item.id === id);
   if (!state.module) return;
   $$('.nav-item').forEach((item) => item.classList.toggle('active', item.dataset.module === id));
-  await renderDocument();
+  try { await renderDocument(); }
+  catch (error) {
+    if (state.module?.id !== id) return;
+    $('#markdown').textContent = $('#split-markdown').textContent = '文档加载失败：' + error.message;
+  }
+  if (state.module?.id !== id) return;
   renderPageSelect();
   const firstPage = state.manifest.pages.find((page) => state.module.pages.includes(page.id));
   if (firstPage) await selectPage(firstPage.id); else clearPrototype();
@@ -108,9 +135,12 @@ async function selectModule(id) {
 }
 
 async function renderDocument(content) {
-  content ??= await getFile(state.module.prd);
+  const current = state.module;
+  content ??= await getFile(current.prd);
+  if (current !== state.module) return;
   state.currentMarkdown = content;
   await renderMarkdownInto($('#markdown'), content);
+  if (current !== state.module) return;
   await renderMarkdownInto($('#split-markdown'), content);
 }
 
@@ -130,6 +160,9 @@ function renderPageSelect() {
 
 async function selectPage(id) {
   state.page = state.manifest.pages.find((item) => item.id === id);
+  $('#prototype-stage').replaceChildren();
+  state.annotations = [];
+  renderAnnotationList();
   if (!state.page) return;
   state.annotate = false;
   state.showAnnotations = false;
@@ -138,8 +171,13 @@ async function selectPage(id) {
   updateAnnotationControls();
   $('#page-select').value = id;
   $('#viewport-label').textContent = `${state.page.device} / ${state.page.viewport.width} × ${state.page.viewport.height}`;
-  await loadAnnotations();
-  renderPrototype();
+  try { await loadAnnotations(); }
+  catch (error) {
+    if (state.page?.id !== id) return;
+    state.annotationBase = null;
+    toast('标注加载失败，请编辑源文件修复：' + error.message);
+  }
+  if (state.page?.id === id && state.view === 'prototype') renderPrototype();
 }
 
 function clearPrototype() {
@@ -151,7 +189,10 @@ function clearPrototype() {
 
 async function loadAnnotations(content) {
   if (!state.page) return;
-  content ??= await getFile(state.page.annotationFile);
+  const current = state.page;
+  content ??= await getFile(current.annotationFile);
+  if (current !== state.page) return;
+  state.annotationBase = content;
   state.annotations = JSON.parse(content).annotations || [];
   renderAnnotationList();
 }
@@ -159,13 +200,22 @@ async function loadAnnotations(content) {
 function renderPrototype() {
   if (!state.page) return clearPrototype();
   const stage = $('#prototype-stage');
-  const available = Math.max(560, stage.clientWidth - 40);
+  const available = Math.max(1, stage.clientWidth - 24);
   const scale = Math.min(1, available / state.page.viewport.width, 660 / state.page.viewport.height);
   const width = state.page.viewport.width * scale, height = state.page.viewport.height * scale;
-  stage.innerHTML = `<div class="frame-wrap" style="width:${width}px;height:${height}px"><iframe title="${escapeHtml(state.page.title)}" src="/content/${encodeURI(state.page.file)}?v=${Date.now()}" style="width:${state.page.viewport.width}px;height:${state.page.viewport.height}px;transform:scale(${scale});transform-origin:top left"></iframe><div class="annotation-overlay ${state.annotate ? 'annotating' : ''}"></div></div>`;
+  if (state.frame?.isConnected && state.frame.dataset.page === state.page.id) {
+    Object.assign(state.frame.parentElement.style, { width: width + 'px', height: height + 'px' });
+    state.frame.style.transform = 'scale(' + scale + ')';
+    $('.annotation-overlay').classList.toggle('annotating', state.annotate);
+    renderBubbles();
+    return;
+  }
+  stage.innerHTML = `<div class="frame-wrap"  style="width:${width}px;height:${height}px"><iframe title="${escapeHtml(state.page.title)}" src="/content/${encodeURI(state.page.file)}?v=${Date.now()}" style="width:${state.page.viewport.width}px;height:${state.page.viewport.height}px;transform:scale(${scale});transform-origin:top left"></iframe><div class="annotation-overlay ${state.annotate ? 'annotating' : ''}"></div></div>`;
   const frame = stage.querySelector('iframe');
   state.frame = frame;
+  frame.dataset.page = state.page.id;
   frame.addEventListener('load', () => {
+    if (state.frame !== frame) return;
     bindPrototypeNavigation(frame);
     frame.contentWindow?.addEventListener('scroll', renderBubbles, { passive: true });
     try {
@@ -181,7 +231,8 @@ function renderPrototype() {
 function bindPrototypeNavigation(frame) {
   frame.contentDocument?.addEventListener('click', (event) => {
     const target = event.target.closest('[data-nav]');
-    if (!target) return;
+    if (!target || event.defaultPrevented) return;
+    event.preventDefault();
     const next = state.manifest.pages.find((page) => page.id === target.dataset.nav);
     if (next) { const module = state.manifest.modules.find((item) => item.id === next.moduleId); if (module.id !== state.module.id) selectModule(module.id).then(() => { setView('prototype'); selectPage(next.id); }); else selectPage(next.id); }
   });
@@ -194,7 +245,7 @@ function renderBubbles() {
   overlay.innerHTML = state.annotations.filter((item) => item.status !== 'resolved').map((item) => {
     const position = annotationPosition(item);
     if (!position || position.x < 0 || position.x > 1 || position.y < 0 || position.y > 1) return '';
-    return `<button class="bubble ${state.selectedAnnotation === item.id ? 'selected' : ''}" data-annotation="${item.id}" title="${escapeHtml(item.title)}" style="left:${position.x * 100}%;top:${position.y * 100}%">${item.number}</button>`;
+    return `<button class="bubble ${state.selectedAnnotation === item.id ? 'selected' : ''}" data-annotation="${escapeHtml(item.id)}" title="${escapeHtml(item.title)}" style="left:${position.x * 100}%;top:${position.y * 100}%">${item.number}</button>`;
   }).join('');
   overlay.onclick = async (event) => {
     const bubble = event.target.closest('.bubble');
@@ -212,8 +263,9 @@ function renderBubbles() {
     const title = prompt('标注标题'); if (!title) return;
     const content = prompt('标注内容（建议引用 PRD 小节）') || '';
     const number = Math.max(0, ...state.annotations.map((item) => item.number || 0)) + 1;
-    state.annotations.push({ id: `a-${state.page.id}-${String(number).padStart(3, '0')}`, number, coordinateSpace: 'document', x: +x.toFixed(4), y: +y.toFixed(4), title, content, status: 'active' });
-    await persistAnnotations();
+    const draft = { id: `a-${state.page.id}-${String(number).padStart(3, '0')}`, number, coordinateSpace: 'document', x: +x.toFixed(4), y: +y.toFixed(4), title, content, status: 'active' };
+    try { await persistAnnotations(draft); }
+    catch (error) { toast('标注未保存：' + error.message); }
   };
 }
 
@@ -238,14 +290,20 @@ function annotationPosition(item) {
   return { x: (item.x * documentWidth - frameWindow.scrollX) / state.page.viewport.width, y: (item.y * documentHeight - frameWindow.scrollY) / state.page.viewport.height };
 }
 
-async function persistAnnotations() {
-  const content = JSON.stringify({ pageId: state.page.id, annotations: state.annotations }, null, 2) + '\n';
-  await saveFile(state.page.annotationFile, content); renderBubbles(); renderAnnotationList();
+async function persistAnnotations(draft) {
+  const page = state.page;
+  const data = JSON.parse(state.annotationBase);
+  data.annotations.push(draft);
+  const content = JSON.stringify(data, null, 2) + '\n';
+  await saveFile(page.annotationFile, content, state.annotationBase);
+  if (state.page !== page) return;
+  await loadAnnotations(content);
+  renderBubbles();
 }
 
 function renderAnnotationList() {
   const root = $('#annotation-list');
-  root.innerHTML = '<h2>页面标注</h2>' + (state.annotations.length ? state.annotations.map((item) => `<div class="annotation-item ${state.selectedAnnotation === item.id ? 'selected' : ''}" data-annotation="${item.id}"><strong><span class="annotation-number">${item.number}</span>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.content)}</p></div>`).join('') : '<div class="empty">点击“添加标注”，再在原型的准确位置落点。</div>');
+  root.innerHTML = '<h2>页面标注</h2>' + (state.annotations.length ? state.annotations.map((item) => `<div class="annotation-item ${state.selectedAnnotation === item.id ? 'selected' : ''}" data-annotation="${escapeHtml(item.id)}"><strong><span class="annotation-number">${item.number}</span>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.content)}</p></div>`).join('') : '<div class="empty">点击“添加标注”，再在原型的准确位置落点。</div>');
   root.querySelectorAll('[data-annotation]').forEach((item) => item.addEventListener('click', () => focusAnnotation(item.dataset.annotation)));
 }
 
@@ -257,7 +315,13 @@ function focusAnnotation(id) {
   state.inspectorOpen = true;
   updateAnnotationControls();
   updateReviewLayout();
-  const target = item.target ? state.frame?.contentDocument?.querySelector(item.target) : null;
+  let target;
+  try { if (item.target) target = state.frame?.contentDocument?.querySelector(item.target); }
+  catch { toast('标注选择器无效，请检查源文件'); }
+  if (!target && item.coordinateSpace === 'document' && state.frame) {
+    const doc = state.frame.contentDocument.documentElement;
+    state.frame.contentWindow.scrollTo({ top: item.y * doc.scrollHeight - doc.clientHeight / 2, behavior: 'smooth' });
+  }
   if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
   renderAnnotationList();
   renderBubbles();
@@ -350,7 +414,7 @@ function computeAutoLayout() {
   for (const relation of state.manifest.relations) if (outgoing.has(relation.from) && indegree.has(relation.to)) { outgoing.get(relation.from).push(relation.to); indegree.set(relation.to, indegree.get(relation.to) + 1); }
   const rank = new Map();
   const queue = pages.filter((page) => indegree.get(page.id) === 0).map((page) => page.id);
-  if (!queue.length && pages[0]) queue.push(pages[0].id);
+
   for (const id of queue) rank.set(id, 0);
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const id = queue[cursor];
@@ -360,8 +424,16 @@ function computeAutoLayout() {
       if (indegree.get(target) === 0) queue.push(target);
     }
   }
-  const maxRank = Math.max(0, ...rank.values());
-  for (const page of pages) if (!rank.has(page.id)) rank.set(page.id, maxRank + 1);
+  // Walk remaining cycles in manifest order, ignoring edges back to a visited page.
+  function visit(id, column) {
+    if (rank.has(id)) return;
+    rank.set(id, column);
+    for (const target of outgoing.get(id)) visit(target, column + 1);
+  }
+  for (const id of [...rank.keys()]) {
+    for (const target of outgoing.get(id)) visit(target, rank.get(id) + 1);
+  }
+  for (const page of pages) visit(page.id, 0);
   const columns = new Map();
   for (const page of pages) { const value = rank.get(page.id); if (!columns.has(value)) columns.set(value, []); columns.get(value).push(page); }
   const positions = new Map();
@@ -387,11 +459,19 @@ function updateCanvasGeometry() {
     const from = state.canvasPositions.get(relation.from), to = state.canvasPositions.get(relation.to);
     const dx = to.x - from.x, dy = to.y - from.y;
     let x1, y1, x2, y2, c1x, c1y, c2x, c2y;
+    if (dy === 0 && Math.abs(dx) >= 2 * cardW) {
+      // Route long jumps around intermediate cards. Keep return paths separate.
+      const above = dx > 0 && from.y >= 64;
+      const edge = above ? from.y : from.y + cardH;
+      const lane = edge + (above ? -42 : dx > 0 ? 64 : 36);
+      const start = from.x + cardW / 2, end = to.x + cardW / 2;
+      return `<path d="M${start},${edge} V${lane} H${end} V${edge}" fill="none" stroke="#666" stroke-width="2" marker-end="url(#arrow)"/><text x="${(start + end) / 2}" y="${lane - 6}" text-anchor="middle" font-size="12">${escapeHtml(relation.label)}</text>`;
+    }
     if (Math.abs(dx) >= Math.abs(dy)) {
       x1 = dx >= 0 ? from.x + cardW : from.x; y1 = from.y + cardH / 2; x2 = dx >= 0 ? to.x : to.x + cardW; y2 = to.y + cardH / 2;
       const bend = Math.max(70, Math.abs(x2 - x1) / 2); c1x = x1 + Math.sign(x2 - x1 || 1) * bend; c1y = y1; c2x = x2 - Math.sign(x2 - x1 || 1) * bend; c2y = y2;
     } else {
-      x1 = from.x + cardW / 2; y1 = dy >= 0 ? from.y + cardH : from.y; x2 = to.x + cardW / 2; y2 = dy >= 0 ? to.y : to.y + cardH;
+      x1 = from.x + cardW / 2 + Math.sign(dy) * 60; y1 = dy >= 0 ? from.y + cardH : from.y; x2 = to.x + cardW / 2 + Math.sign(dy) * 60; y2 = dy >= 0 ? to.y : to.y + cardH;
       const bend = Math.max(70, Math.abs(y2 - y1) / 2); c1x = x1; c1y = y1 + Math.sign(y2 - y1 || 1) * bend; c2x = x2; c2y = y2 - Math.sign(y2 - y1 || 1) * bend;
     }
     const labelX = (x1 + x2) / 2, labelY = (y1 + y2) / 2 - 8;
@@ -414,19 +494,34 @@ function bindCanvasDrag(card) {
       state.canvasPositions.set(card.dataset.page, { x: Math.max(0, Math.round(origin.x + dx)), y: Math.max(0, Math.round(origin.y + dy)) });
       updateCanvasGeometry();
     };
-    const up = async () => {
+    const up = async (event) => {
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); card.classList.remove('dragging');
-      if (moved) { card.dataset.dragged = 'true'; await persistCanvasPositions(); }
+      window.removeEventListener('pointercancel', up);
+      if (event.type === 'pointercancel' || !moved) {
+        state.canvasPositions.set(card.dataset.page, origin);
+        updateCanvasGeometry();
+        return;
+      }
+      card.dataset.dragged = 'true';
+      await persistCanvasPositions();
     };
+    window.addEventListener('pointercancel', up);
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up, { once: true });
   });
 }
 
 async function persistCanvasPositions() {
-  for (const page of state.manifest.pages) page.canvas = { ...state.canvasPositions.get(page.id) };
-  const content = JSON.stringify(state.manifest, null, 2) + '\n';
-  await saveFile('living-prd.json', content);
-  toast('画布布局已保存');
+  try {
+    if (!canvasPositionsValid(state.canvasPositions, state.manifest.pages)) throw Error('卡片间距不足 40px');
+    const pages = state.manifest.pages.map(page => ({ ...page, canvas: { ...state.canvasPositions.get(page.id) } }));
+    await saveManifest({ ...state.manifest, pages });
+    pages.forEach((page, index) => { state.manifest.pages[index].canvas = page.canvas; });
+    toast('画布布局已保存');
+  } catch (error) {
+    state.canvasPositions.clear();
+    renderCanvas();
+    toast('布局未保存：' + error.message);
+  }
 }
 
 async function autoLayoutCanvas() {
@@ -444,44 +539,77 @@ function editorOptions() {
 async function openEditor() {
   const options = editorOptions();
   $('#editor-file').innerHTML = options.map((item) => `<option value="${item.path}">${escapeHtml(item.label)}</option>`).join('');
-  $('#editor-content').value = await getFile(options[0].path); state.editorDirty = false; $('#editor').showModal();
+  $('#editor').showModal();
+  await loadEditorFile();
 }
 
-async function loadEditorFile() { $('#editor-content').value = await getFile($('#editor-file').value); state.editorDirty = false; }
+const discardDraft = () => !state.editorDirty || confirm('放弃未保存的修改？');
+
+async function loadEditorFile() {
+  const select = $('#editor-file');
+  if (!discardDraft()) { select.value = state.editorPath; return; }
+  const path = select.value;
+  select.disabled = $('#save-editor').disabled = $('#editor-content').disabled = true;
+  $('#editor-status').textContent = '正在读取…';
+  try {
+    const content = await getFile(path);
+    state.editorPath = path;
+    state.editorBase = content;
+    $('#editor-content').value = content;
+    state.editorDirty = false;
+    $('#editor-status').textContent = '';
+    $('#save-editor').disabled = $('#editor-content').disabled = false;
+  } catch (error) {
+    $('#editor-status').textContent = error.message;
+    $('#editor-content').value = '';
+    state.editorDirty = false;
+  } finally { select.disabled = false; }
+}
 
 async function saveEditor() {
-  const path = $('#editor-file').value, content = $('#editor-content').value;
-  await saveFile(path, content); state.editorDirty = false;
-  if (path === state.module.prd) await renderDocument(content);
-  if (state.page && path === state.page.annotationFile) await loadAnnotations(content);
-  if (state.page && path === state.page.file) renderPrototype();
-  toast('已保存并更新视图');
+  const path = state.editorPath, content = $('#editor-content').value;
+  $('#editor-file').disabled = $('#save-editor').disabled = $('#editor-content').disabled = true;
+  try {
+    if (path === state.page?.annotationFile && !Array.isArray(JSON.parse(content)?.annotations)) throw Error('标注需要 annotations 数组');
+    await saveFile(path, content, state.editorBase);
+    state.editorBase = content;
+    state.editorDirty = false;
+    $('#editor-status').textContent = '已保存';
+    if (path === state.module.prd) await renderDocument(content);
+    if (path === state.page?.annotationFile) { await loadAnnotations(content); renderBubbles(); }
+    if (path === state.page?.file) { state.frame = null; renderPrototype(); }
+  } catch (error) {
+    $('#editor-status').textContent = error.message;
+  } finally {
+    $('#editor-file').disabled = $('#save-editor').disabled = $('#editor-content').disabled = false;
+  }
 }
 
 async function exportModule() {
   const pages = state.manifest.pages.filter((page) => state.module.pages.includes(page.id));
+  const moduleId = state.module.id;
+  $('#export-bundle-button').disabled = true;
+  toast('正在生成资料包…');
   $('#export-button').disabled = true; setStatus(`正在截取 ${pages.length} 个原型…`);
   try {
     const screenshots = [];
     for (const page of pages) screenshots.push({ pageId: page.id, dataUrl: await capturePage(page) });
-    const result = await api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ moduleId: state.module.id, screenshots }) });
+    const result = await api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ moduleId, screenshots }) });
     toast(`已导出到 ${result.folder}`); setStatus('导出完成');
   } catch (error) { toast(`导出失败：${error.message}`); setStatus('导出失败'); }
-  finally { $('#export-button').disabled = moduleKind(state.module) === 'process'; }
+  finally { $('#export-bundle-button').disabled = false; $('#export-button').disabled = moduleKind(state.module) === 'process'; }
 }
 
 function openExportDialog() {
   if (moduleKind(state.module) === 'process') return;
-  $('#export-dialog').showModal();
+  $('#export-status').textContent = ''; $('#export-dialog').showModal();
 }
 
 async function collectModuleExportData() {
   const pages = state.manifest.pages.filter((page) => state.module.pages.includes(page.id));
   const annotationsByPage = {};
   for (const page of pages) {
-    try {
-      annotationsByPage[page.id] = JSON.parse(await getFile(page.annotationFile)).annotations || [];
-    } catch { annotationsByPage[page.id] = []; }
+    annotationsByPage[page.id] = JSON.parse(await getFile(page.annotationFile)).annotations || [];
   }
   const prd = await getFile(state.module.prd);
   return { pages, annotationsByPage, prd };
@@ -492,8 +620,9 @@ async function copyText(text) {
   catch {
     const textarea = document.createElement('textarea');
     textarea.value = text; textarea.style.position = 'fixed'; textarea.style.left = '-20000px';
-    document.body.appendChild(textarea); textarea.select();
-    document.execCommand('copy'); textarea.remove();
+    $('#export-dialog').appendChild(textarea); textarea.select();
+    const copied = document.execCommand('copy'); textarea.remove();
+    if (!copied) throw Error('浏览器未授权，请下载 Markdown');
   }
 }
 
@@ -589,15 +718,35 @@ async function refreshExternalChanges() {
       if (state.snapshots.has(path) && state.snapshots.get(path) !== result.content) {
         state.snapshots.set(path, result.content);
         if (path === state.module.prd) await renderDocument(result.content);
-        if (state.page && path === state.page.file) renderPrototype();
-        if (state.page && path === state.page.annotationFile) await loadAnnotations(result.content);
+        if (state.page && path === state.page.file) { state.frame = null; renderPrototype(); }
+        if (state.page && path === state.page.annotationFile) { await loadAnnotations(result.content); renderBubbles(); }
         setStatus('已加载 Agent 更新');
       }
     }
   } catch (error) { setStatus(`同步失败：${error.message}`); }
 }
 
+function closeMenu() {
+  $('#nav').classList.remove('open');
+  $('#menu').setAttribute('aria-expanded', 'false');
+}
+
 function bind() {
+  $('#menu').onclick = () => {
+    if ($('#nav').classList.contains('open')) return closeMenu();
+    $('#nav').classList.add('open');
+    $('#menu').setAttribute('aria-expanded', 'true');
+    $('.nav-item.active')?.focus();
+  };
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && $('#nav').classList.contains('open')) {
+      closeMenu();
+      $('#menu').focus();
+    }
+  });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#nav,#menu')) closeMenu();
+  });
   $$('.tab').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
   $('#page-select').addEventListener('change', (event) => selectPage(event.target.value));
   $('#compare-button').addEventListener('click', () => { if (state.page) { state.prototypeExpanded = false; state.inspectorOpen = true; state.inspectorTab = 'prd'; setView('prototype'); } });
@@ -610,7 +759,19 @@ function bind() {
   $('#annotate-button').addEventListener('click', () => { state.annotate = !state.annotate; if (state.annotate) state.showAnnotations = true; updateAnnotationControls(); renderPrototype(); });
   $('#process-toggle').addEventListener('click', toggleProcessModules);
   $('#edit-button').addEventListener('click', openEditor); $('#editor-file').addEventListener('change', loadEditorFile); $('#save-editor').addEventListener('click', (event) => { event.preventDefault(); saveEditor(); });
-  $('#editor-content').addEventListener('input', () => { state.editorDirty = true; });
+  const guardClose = event => {
+    if ($('#editor-file').disabled || !discardDraft()) event.preventDefault();
+    else state.editorDirty = false;
+  };
+  $('#editor').addEventListener('cancel', guardClose);
+  $('#editor form').addEventListener('submit', guardClose);
+  window.addEventListener('beforeunload', event => {
+    if (state.editorDirty) { event.preventDefault(); event.returnValue = true; }
+  });
+  $('#editor-content').addEventListener('input', () => {
+    state.editorDirty = true;
+    $('#editor-status').textContent = '未保存';
+  });
   $('#export-button').addEventListener('click', openExportDialog);
   $('#export-bundle-button').addEventListener('click', () => { exportModule(); });
   $('#export-copy-button').addEventListener('click', copyFeishuNotionMarkdown);
@@ -619,7 +780,7 @@ function bind() {
   $('#zoom-in').addEventListener('click', () => { state.zoom = Math.min(1, state.zoom + .1); renderCanvas(); });
   $('#zoom-out').addEventListener('click', () => { state.zoom = Math.max(.3, state.zoom - .1); renderCanvas(); });
   window.addEventListener('message', async (event) => {
-    if (event.origin !== window.location.origin || event.data?.type !== 'living-prd:navigate') return;
+    if (event.source !== state.frame?.contentWindow || event.origin !== window.location.origin || event.data?.type !== 'living-prd:navigate') return;
     const next = state.manifest.pages.find((page) => page.id === event.data.pageId);
     if (!next) return;
     if (next.moduleId !== state.module.id) await selectModule(next.moduleId);

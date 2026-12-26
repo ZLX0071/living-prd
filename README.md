@@ -60,6 +60,25 @@ Living PRD 是一个遵循 [Agent Skills](https://agentskills.io/) 规范的 Ski
 
 **在线 Demo**：[https://zlx0071.github.io/living-prd/](https://zlx0071.github.io/living-prd/) —— 无需安装，直接点击体验样例工作区的可交互原型。
 
+### 本地体验
+
+从仓库根目录启动静态演示，打开 http://127.0.0.1:49372/ 。原型使用 ES 模块，请通过 HTTP 访问。
+
+```bash
+python3 -m http.server 49372 --bind 127.0.0.1
+```
+
+如需编辑、标注和导出，在另一个终端运行以下命令，再打开 http://127.0.0.1:4173/ 。建议使用 Node.js 22 或 24，只打开可信的本地工作区。
+
+```bash
+cd examples/ai-interview-coach
+npm ci
+npm run validate
+npm run dev
+```
+
+演示使用预设题目、固定报告和本地计时。岗位描述与作答留在当前页面，刷新后重置。编辑器和画布会写入工作区文件，试改前可复制示例目录。完整测试方法见 [REVIEW.md](REVIEW.md)。
+
 ### 安装
 
 ```bash
@@ -201,7 +220,8 @@ living-prd/
 
 ## 版本记录
 
-当前版本：**v1.0.0** — 首个正式版本：数据与北极星指标基础板块、竞品分析（S0）、飞书/Notion Markdown 导出，以及「AI 面试陪练」完整落地样例。
+当前版本 **v1.1.0**。新增移动端目录和上下对照、编辑冲突提示、可操作的面试演示，补齐初始化与导出校验。
+
 
 详见 [ITERATION_LOG.md](ITERATION_LOG.md)。
 

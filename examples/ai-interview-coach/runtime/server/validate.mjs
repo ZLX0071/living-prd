@@ -1,27 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadManifest, safeRelative, workspace } from './lib.mjs';
+import { assertAnnotations, loadManifest, safeRelative, workspace } from './lib.mjs';
 
 const errors = [];
-const idPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const manifest = loadManifest();
-if (manifest.schemaVersion !== 1) errors.push('schemaVersion must be 1');
+let manifest;
+try {
+  manifest = loadManifest();
+} catch (error) {
+  console.error(`Invalid living-prd.json: ${error.message}`);
+  process.exit(1);
+}
 if (!['idea', 'demo'].includes(manifest.product?.source?.mode)) errors.push('product.source.mode must be idea or demo');
 if (manifest.product?.source?.mode === 'demo' && (typeof manifest.product.source.path !== 'string' || !manifest.product.source.path.trim())) errors.push('Demo source must record product.source.path');
 
-function unique(items, label) {
-  const seen = new Set();
-  for (const item of items) {
-    if (!idPattern.test(item.id || '')) errors.push(`${label} has invalid id: ${item.id}`);
-    if (seen.has(item.id)) errors.push(`${label} id is duplicated: ${item.id}`);
-    seen.add(item.id);
-  }
-  return seen;
-}
-
-const modules = unique(manifest.modules || [], 'module');
-const pages = unique(manifest.pages || [], 'page');
-unique(manifest.relations || [], 'relation');
+const pages = new Set(manifest.pages.map((page) => page.id));
 
 const requiredModules = new Map([
   ['product-definition', 'prd/01-product-definition.md'],
@@ -39,6 +31,7 @@ for (const [id, prd] of requiredModules) {
 }
 
 const shapingModules = new Map([
+  ['competitive-analysis', ['shaping/00-competitive-analysis.md', 'S0']],
   ['shaping-intake', ['shaping/00-intake.md', 'S1']],
   ['shaping-product', ['shaping/01-product-shaping.md', 'S2']],
   ['shaping-jtbd', ['shaping/02-jtbd.md', 'S3']],
@@ -93,6 +86,7 @@ else {
 
 const navNumbers = new Set();
 for (const module of manifest.modules || []) {
+  if (module.kind === 'process' && module.id !== 'plan') errors.push('Only plan can have kind process');
   if (module.navNumber === undefined) continue;
   if (!/^(?:\d{2}|[CSR]\d+)$/.test(module.navNumber)) errors.push(`Module ${module.id} has invalid navNumber`);
   if (navNumbers.has(module.navNumber)) errors.push(`Module navNumber is duplicated: ${module.navNumber}`);
@@ -106,11 +100,9 @@ for (const module of manifest.modules || []) {
 
 for (const module of manifest.modules || []) {
   try { if (!fs.statSync(safeRelative(module.prd).absolute).isFile()) throw new Error(); } catch { errors.push(`Missing PRD: ${module.prd}`); }
-  for (const pageId of module.pages || []) if (!pages.has(pageId)) errors.push(`Module ${module.id} references missing page ${pageId}`);
 }
 
 for (const page of manifest.pages || []) {
-  if (!modules.has(page.moduleId)) errors.push(`Page ${page.id} references missing module ${page.moduleId}`);
   if (!['desktop', 'mobile'].includes(page.device)) errors.push(`Page ${page.id} has invalid device`);
   if (path.basename(page.file, path.extname(page.file)) !== page.id) errors.push(`Page ${page.id} file basename must match its id`);
   if (!Number.isInteger(page.viewport?.width) || page.viewport.width <= 0 || !Number.isInteger(page.viewport?.height) || page.viewport.height <= 0) errors.push(`Page ${page.id} has invalid viewport`);
@@ -120,16 +112,7 @@ for (const page of manifest.pages || []) {
   }
   try {
     const annotations = JSON.parse(fs.readFileSync(safeRelative(page.annotationFile).absolute, 'utf8'));
-    if (annotations.pageId !== page.id) errors.push(`Annotation pageId mismatch for ${page.id}`);
-    const ids = new Set(); const numbers = new Set();
-    for (const annotation of annotations.annotations || []) {
-      if (ids.has(annotation.id)) errors.push(`Duplicate annotation id ${annotation.id}`); ids.add(annotation.id);
-      if (numbers.has(annotation.number)) errors.push(`Duplicate annotation number on ${page.id}: ${annotation.number}`); numbers.add(annotation.number);
-      if (![annotation.x, annotation.y].every((n) => typeof n === 'number' && n >= 0 && n <= 1)) errors.push(`Annotation ${annotation.id} has invalid coordinates`);
-      if (annotation.coordinateSpace && annotation.coordinateSpace !== 'document') errors.push(`Annotation ${annotation.id} has invalid coordinateSpace`);
-      if (annotation.target !== undefined && (typeof annotation.target !== 'string' || !annotation.target.trim())) errors.push(`Annotation ${annotation.id} has invalid target`);
-      if (annotation.anchor !== undefined && ![annotation.anchor?.x, annotation.anchor?.y].every((n) => typeof n === 'number' && n >= 0 && n <= 1)) errors.push(`Annotation ${annotation.id} has invalid anchor`);
-    }
+    assertAnnotations(page, annotations);
   } catch (error) { errors.push(`Invalid annotations for ${page.id}: ${error.message}`); }
 }
 

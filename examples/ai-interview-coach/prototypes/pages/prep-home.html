@@ -52,14 +52,14 @@ mount(shell({ active: 'prep-home', nav, content: `
         <div class="prep-head"><strong>美团 · 产品运营（通用题单）</strong><span class="tag">JD 未填写</span></div>
         <div class="prep-meta"><span>题单 8 题</span><span>已练 0</span><span>错题 0</span></div>
         <div class="progressline"><div class="fill" style="width:0%"></div></div>
-        <div class="prep-actions"><a class="button" href="./interview-session.html" data-nav="interview-session">浏览题单</a></div>
+        <div class="prep-actions"><a class="button" href="./interview-session.html" data-nav="interview-session">进入模拟演示</a></div>
       </article>
     </section>
     <aside>
       <article class="prep-card" id="new-prep-card">
         <h2 style="margin-top:0">新建岗位准备</h2>
-        <div class="field"><label>公司</label><input placeholder="如：字节跳动"></div>
-        <div class="field"><label>岗位</label><input placeholder="如：产品经理（暑期实习）"></div>
+        <div class="field"><label for="company">公司</label><input id="company" placeholder="如：字节跳动"></div>
+        <div class="field"><label for="role">岗位</label><input id="role" placeholder="如：产品经理（暑期实习）"></div>
         <div class="field"><label for="jd-textarea">JD 原文（可空，空则用通用题库）</label>
           <textarea id="jd-textarea" placeholder="粘贴 JD 全文，生成效果最好…"></textarea>
           <div class="counter"><span id="jd-counter">0</span> / 6000 字（至少 50 字）</div>
@@ -70,4 +70,6 @@ mount(shell({ active: 'prep-home', nav, content: `
     </aside>
   </div>
 </main>` }));
+import { prepare } from '../shared/practice.js';
+prepare();
 </script></body></html>

@@ -9,5 +9,6 @@ export function mount(content) {
 document.addEventListener('click', (event) => {
   const target = event.target.closest('[data-nav]');
   if (!target || window.parent === window) return;
+  event.preventDefault();
   window.parent.postMessage({ type: 'living-prd:navigate', pageId: target.dataset.nav }, window.location.origin);
 });

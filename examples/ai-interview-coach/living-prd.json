@@ -247,10 +247,14 @@
   ],
   "relations": [
     { "id": "r-prep-interview", "from": "prep-home", "to": "interview-session", "label": "开始模拟面试", "trigger": "a[data-nav=interview-session]" },
-    { "id": "r-interview-report", "from": "interview-session", "to": "report-detail", "label": "生成练习报告", "trigger": "完成全部作答后自动跳转（原型经链接示意）" },
+    { "id": "r-interview-report", "from": "interview-session", "to": "report-detail", "label": "查看示例报告", "trigger": "a[data-nav=report-detail]" },
     { "id": "r-interview-states", "from": "interview-session", "to": "interview-states", "label": "查看边界状态", "trigger": "a[data-nav=interview-states]" },
     { "id": "r-report-mistakes", "from": "report-detail", "to": "mistake-book", "label": "去错题本复习", "trigger": "a[data-nav=mistake-book]" },
     { "id": "r-mistakes-interview", "from": "mistake-book", "to": "interview-session", "label": "重练本题", "trigger": "a[data-nav=interview-session]" },
+    { "id": "r-prep-report", "from": "prep-home", "to": "report-detail", "label": "查看上次报告", "trigger": "查看上次报告" },
+    { "id": "r-report-prep", "from": "report-detail", "to": "prep-home", "label": "返回准备", "trigger": "返回准备" },
+    { "id": "r-states-interview", "from": "interview-states", "to": "interview-session", "label": "继续作答", "trigger": "继续作答" },
+    { "id": "r-states-prep", "from": "interview-states", "to": "prep-home", "label": "放弃本场", "trigger": "放弃本场" },
     { "id": "r-components-states", "from": "components", "to": "states", "label": "查看状态", "trigger": "data-nav=states" }
   ]
 }

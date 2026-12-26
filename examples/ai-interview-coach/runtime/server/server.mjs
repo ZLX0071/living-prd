@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertEditable, loadManifest, runtimeDir, safeRelative, workspace } from './lib.mjs';
+import { assertAnnotations, assertManifest, assertEditable, loadManifest, runtimeDir, safeRelative, workspace } from './lib.mjs';
 
 const port = Number(process.env.PORT || 4173);
 const publicDir = path.join(runtimeDir, 'public');
@@ -49,7 +49,9 @@ function vendorFile(urlPath) {
 function dataUrlToBuffer(value) {
   const match = /^data:image\/png;base64,(.+)$/.exec(value || '');
   if (!match) throw new Error('Screenshot must be a PNG data URL');
-  return Buffer.from(match[1], 'base64');
+  const png = Buffer.from(match[1], 'base64');
+  if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) throw new Error('Invalid PNG signature');
+  return png;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -63,10 +65,27 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'PUT' && url.pathname === '/api/file') {
       const payload = await body(req);
-      const absolute = assertEditable(payload.path);
+      const manifest = loadManifest();
+      const absolute = assertEditable(payload.path, manifest);
       if (typeof payload.content !== 'string') throw new Error('content must be a string');
-      if (path.extname(absolute) === '.json') JSON.parse(payload.content);
-      fs.writeFileSync(absolute, payload.content, 'utf8');
+      if (payload.expectedContent !== undefined && payload.expectedContent !== fs.readFileSync(absolute, 'utf8')) {
+        return json(res, 409, { error: '文件已被其他编辑器更新，请先保留草稿并重新加载。' });
+      }
+      if (path.extname(absolute) === '.json') {
+        const parsed = JSON.parse(payload.content);
+        const relative = safeRelative(payload.path).normalized;
+        if (relative === 'living-prd.json') assertManifest(parsed);
+        const page = manifest.pages.find((item) => item.annotationFile === relative);
+        if (page) assertAnnotations(page, parsed);
+      }
+      const staging = fs.mkdtempSync(path.join(path.dirname(absolute), '.save-'));
+      try {
+        const file = path.join(staging, 'content');
+        fs.writeFileSync(file, payload.content, { mode: fs.statSync(absolute).mode });
+        fs.renameSync(file, absolute);
+      } finally {
+        fs.rmSync(staging, { recursive: true, force: true });
+      }
       return json(res, 200, { ok: true, path: payload.path });
     }
     if (req.method === 'POST' && url.pathname === '/api/export') {
@@ -75,25 +94,35 @@ const server = http.createServer(async (req, res) => {
       const module = manifest.modules.find((item) => item.id === payload.moduleId);
       if (!module) throw new Error('Unknown module');
       const stamp = new Date().toISOString().replaceAll(':', '-').replace(/\.\d{3}Z$/, 'Z');
-      const folder = path.join(workspace, 'exports', `${module.id}-${stamp}`);
-      fs.mkdirSync(folder, { recursive: true });
+      const expected = new Set(module.pages);
+      const screenshots = payload.screenshots ?? [];
+      if (!Array.isArray(screenshots) || screenshots.length !== expected.size) throw new Error(`Expected ${expected.size} screenshots`);
+      const images = new Map();
       const prd = fs.readFileSync(assertEditable(module.prd, manifest), 'utf8');
       const lines = [prd.trimEnd(), '', '## 原型截图', ''];
-      for (const screenshot of payload.screenshots || []) {
+      for (const screenshot of screenshots) {
         const page = manifest.pages.find((item) => item.id === screenshot.pageId && item.moduleId === module.id);
-        if (!page) throw new Error(`Unknown page ${screenshot.pageId}`);
+        if (!page || !expected.delete(page.id)) throw new Error(`Unknown or duplicate page ${screenshot.pageId}`);
         const filename = `${page.id}.png`;
-        fs.writeFileSync(path.join(folder, filename), dataUrlToBuffer(screenshot.dataUrl));
+        images.set(filename, dataUrlToBuffer(screenshot.dataUrl));
         lines.push(`### ${page.title}`, '', `![${page.title}](./${filename})`, '');
       }
-      const expected = (module.pages || []).length;
-      if ((payload.screenshots || []).length !== expected) throw new Error(`Expected ${expected} screenshots`);
-      fs.writeFileSync(path.join(folder, `${module.id}.md`), lines.join('\n'), 'utf8');
+      const exportsDir = safeRelative('exports').absolute;
+      fs.mkdirSync(exportsDir, { recursive: true });
+      const folder = fs.mkdtempSync(path.join(exportsDir, `${module.id}-${stamp}-`));
+      try {
+        for (const [filename, image] of images) fs.writeFileSync(path.join(folder, filename), image);
+        fs.writeFileSync(path.join(folder, `${module.id}.md`), lines.join('\n'), 'utf8');
+      } catch (error) {
+        fs.rmSync(folder, { recursive: true, force: true });
+        throw error;
+      }
       return json(res, 200, { ok: true, folder: path.relative(workspace, folder), markdown: `${module.id}.md` });
     }
     if (req.method === 'GET' && url.pathname.startsWith('/content/')) {
       const relative = decodeURIComponent(url.pathname.slice('/content/'.length));
-      const { absolute } = safeRelative(relative);
+      const { absolute, normalized } = safeRelative(relative);
+      if (!normalized.startsWith('prototypes/')) assertEditable(normalized);
       return serveFile(res, absolute);
     }
     const vendor = vendorFile(url.pathname);
@@ -108,5 +137,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  console.log(`Living PRD: http://127.0.0.1:${port}`);
+  console.log(`Living PRD: http://127.0.0.1:${server.address().port}`);
 });

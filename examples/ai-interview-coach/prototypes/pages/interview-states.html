@@ -40,7 +40,7 @@ mount(shell({ active: 'interview-session', nav, content: `
       <div class="eyebrow">Confirm · F-int-04</div><h2>中途退出确认</h2>
       <div class="mini dialog-mock"><strong>放弃这场模拟？</strong>
       <p class="muted" style="margin:6px 0">放弃将不计为完练；对话保留至今日，可回来继续作答。</p>
-      <div class="row"><button class="button">放弃本场</button><button class="button primary">继续作答</button></div></div>
+      <div class="row"><a class="button" href="./prep-home.html" data-nav="prep-home">放弃本场</a><a class="button primary" href="./interview-session.html" data-nav="interview-session">继续作答</a></div></div>
       <p class="recover">恢复路径：误关页面直接回到当前题；主动放弃需此确认，防误触也防刷次数。</p>
     </article>
     <article class="card state-card">
@@ -63,4 +63,6 @@ mount(shell({ active: 'interview-session', nav, content: `
     </article>
   </section>
 </main>` }));
+const retry = document.querySelector('button:not(:disabled)');
+retry.onclick = () => retry.closest('.row').textContent = '已重新发送（演示）';
 </script></body></html>

@@ -33,3 +33,21 @@ p { color: var(--secondary); }
 .skeleton { height: 12px; background: #ebebeb; margin: 8px 0; }
 .muted { color: var(--muted); }
 @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } .topbar { padding: 0 18px; } .page { padding: 32px 18px; } }
+:root { --danger:#9f2f28; }
+.button:hover:not(:disabled) { border-color:var(--ink); }
+:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+.wordmark { text-decoration:none; color:inherit; }
+.bubble,.prep-card { overflow-wrap:anywhere; }
+@media (max-width:700px) {
+  .app-shell .topbar { height:auto; padding:14px 16px; gap:12px; flex-wrap:wrap; }
+  .topbar nav { flex-wrap:wrap; }
+  .app-shell .button { padding:8px 11px; min-height:40px; }
+  .app-shell h1 { font-size:32px; line-height:1.2; }
+  .app-shell .session { padding:20px 16px; }
+  .app-shell .session-head,.prep-head,.prep-meta,.prep-actions,.report-actions,.m-meta,.q-head,.session-links { flex-wrap:wrap; }
+  .app-shell .composer { grid-template-columns:minmax(0,1fr) auto; background:var(--paper); }
+  .app-shell .composer .tools { grid-column:1/-1; display:flex; align-items:center; }
+  .app-shell .m-card { grid-template-columns:1fr; }
+  .app-shell textarea,.app-shell input { min-width:0; max-width:100%; font-size:16px; }
+  .app-shell .chat { grid-template-columns:minmax(0,1fr); }
+}

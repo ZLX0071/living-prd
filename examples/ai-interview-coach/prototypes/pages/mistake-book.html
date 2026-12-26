@@ -62,4 +62,19 @@ mount(shell({ active: 'mistake-book', nav, content: `
     </article>
   </section>
 </main>` }));
+const [pending, mastered] = document.querySelectorAll('.stack');
+const toggle = document.querySelector('.m-actions button');
+toggle.onclick = () => {
+  const card = toggle.closest('article');
+  const reset = card.parentElement === mastered;
+  (reset ? pending : mastered).append(card);
+  const tag = document.querySelector('#mastered-toggle');
+  tag.textContent = reset ? '未掌握' : '已掌握';
+  tag.className = reset ? 'tag red' : 'tag ok';
+  toggle.textContent = reset ? '标为已掌握' : '改为未掌握';
+  document.querySelectorAll('.count').forEach((node,i) => node.textContent = [pending,mastered][i].children.length + ' 题');
+};
+document.querySelectorAll('.m-actions a').forEach(link => {
+  link.onclick = () => sessionStorage.setItem('living-prd:practice', link.closest('article').querySelector('.m-title').textContent);
+});
 </script></body></html>

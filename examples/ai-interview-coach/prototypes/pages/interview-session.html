@@ -54,7 +54,9 @@ mount(shell({ active: 'interview-session', nav, content: `
   </div>
   <div class="session-links">
     <a href="./interview-states.html" data-nav="interview-states">查看边界状态（次数用尽 / 网络错误 / 退出确认）→</a>
-    <a href="./report-detail.html" data-nav="report-detail">完成全部作答后 → 生成练习报告</a>
+    <a href="./report-detail.html" data-nav="report-detail">查看固定示例报告 →</a>
   </div>
 </main>` }));
+import { interview } from '../shared/practice.js';
+interview();
 </script></body></html>

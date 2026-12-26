@@ -4,6 +4,8 @@
 
 ## 1. 建立安全的代码地图
 
+新建工作区以 `living-prd.json` 所在目录为基准记录 `product.source.path`。旧版保留了命令行原始路径，若指向不明，先核对代码证据和用户提供的位置，避免分析错误仓库。
+
 先用只读方式记录代码快照（优先 Git commit）、技术栈和目录结构。用 `rg --files` 等文件索引定位关键代码，排除：
 
 - `.git/`、`node_modules/`、vendor、dist/build、coverage、缓存和生成目录；

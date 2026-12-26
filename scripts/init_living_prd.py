@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shutil
+import os
 from datetime import date
 from pathlib import Path
 
@@ -27,34 +27,37 @@ def find_workspace(start: Path) -> Path | None:
     return None
 
 
-def write_once(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_text(content, encoding="utf-8")
+def write_missing(workspace: Path, files: dict[Path, bytes]) -> None:
+    # Check every destination before creating anything, including dangling links.
+    for relative in files:
+        target = workspace / relative
+        for parent in relative.parents:
+            directory = workspace / parent
+            if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+                raise ValueError(f"需要普通目录，无法写入 {directory}")
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError(f"需要普通文件，无法写入 {target}")
 
-
-def copy_tree_once(source: Path, target: Path) -> None:
-    for item in source.rglob("*"):
-        relative = item.relative_to(source)
-        destination = target / relative
-        if item.is_dir():
-            destination.mkdir(parents=True, exist_ok=True)
-        elif not destination.exists():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item, destination)
+    for relative, data in files.items():
+        target = workspace / relative
+        if target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(data)
 
 
 def resolve_workspace(name: str, root: str | None) -> Path:
     cwd = Path.cwd().resolve()
-    existing = find_workspace(cwd)
-    if existing:
-        return existing
     if root:
-        base = Path(root).expanduser().resolve()
+        base = Path(root).expanduser()
+        if base.is_symlink():
+            raise ValueError(f"工作区路径不能是符号链接 {base}")
+        base = base.resolve()
         if (base / "living-prd.json").exists() or base.name.endswith("-workspace"):
             return base
         return base / f"{slugify(name)}-workspace"
-    return cwd / f"{slugify(name)}-workspace"
+    return find_workspace(cwd) or cwd / f"{slugify(name)}-workspace"
 
 
 def shaping_templates(name: str, product_type: str) -> dict[str, str]:
@@ -310,21 +313,69 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", default="未命名产品")
     parser.add_argument("--type", default="待确认")
-    parser.add_argument("--root", default=None)
+    parser.add_argument("--root", help="优先使用指定的父目录或已有工作区；以 -workspace 结尾时直接使用该目录")
     parser.add_argument("--source-mode", choices=["idea", "demo"], default="idea")
     parser.add_argument("--source-path", default=".", help="Demo source directory recorded for code-first shaping")
     parser.add_argument("--design-source", default=None, help="User-provided design specification; skips style reverse-engineering")
     args = parser.parse_args()
 
+    try:
+        initialize(args)
+    except (ValueError, OSError, RuntimeError) as error:
+        parser.error(str(error))
+
+
+def initialize(args: argparse.Namespace) -> None:
     workspace = resolve_workspace(args.name, args.root)
-    workspace.mkdir(parents=True, exist_ok=True)
-    copy_tree_once(RUNTIME_TEMPLATE, workspace)
+    if workspace.is_symlink() or RUNTIME_TEMPLATE in (workspace, *workspace.parents):
+        raise ValueError(f"无效的工作区位置 {workspace}")
+    manifest_path = workspace / "living-prd.json"
+    if manifest_path.is_symlink():
+        raise ValueError(f"拒绝读取符号链接 {manifest_path}")
+    if manifest_path.exists():
+        # A repair must use the original inputs, even when invoked without flags.
+        try:
+            existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if existing["schemaVersion"] != 1:
+                raise ValueError("仅支持 schemaVersion 1")
+            product = existing["product"]
+            source = product["source"]
+            args.name, args.type = product["name"], product["type"]
+            args.source_mode = source["mode"]
+            args.source_path = source.get("path")
+            args.design_source = source.get("designSource")
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise ValueError(f"无法读取产品信息 {manifest_path} ({error})") from error
+    if args.source_mode not in ("idea", "demo"):
+        raise ValueError("product.source.mode 必须是 idea 或 demo")
+    required = {"name": args.name, "type": args.type}
+    if args.source_mode == "demo":
+        required["source-path"] = args.source_path
+    for field, value in required.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} 不能为空")
+    if args.source_mode == "demo" and not manifest_path.exists():
+        demo = Path(args.source_path).expanduser().resolve()
+        if not demo.is_dir():
+            raise ValueError(f"找不到 Demo 目录 {demo}")
+        args.source_path = os.path.relpath(demo, workspace)
+
+    files = {}
+    for item in RUNTIME_TEMPLATE.rglob("*"):
+        relative = item.relative_to(RUNTIME_TEMPLATE)
+        if any(part.startswith(".") or part in {"node_modules", "exports"} for part in relative.parts):
+            continue
+        if item.is_file():
+            files[relative] = item.read_bytes()
+    for required_file in ("package.json", "runtime/server/server.mjs", "runtime/public/index.html"):
+        if Path(required_file) not in files:
+            raise ValueError(f"运行时模板缺失 {required_file}")
 
     for filename, content in shaping_templates(args.name, args.type).items():
-        write_once(workspace / "shaping" / filename, content)
-    write_once(workspace / "reference" / "DESIGN.md", design_template(args.source_mode, args.design_source))
+        files[Path("shaping") / filename] = content.encode()
+    files[Path("reference/DESIGN.md")] = design_template(args.source_mode, args.design_source).encode()
     if args.source_mode == "demo":
-        write_once(workspace / "shaping" / "00-code-evidence.md", code_evidence_template(args.source_path))
+        files[Path("shaping/00-code-evidence.md")] = code_evidence_template(args.source_path).encode()
 
     source = {"mode": args.source_mode}
     if args.source_mode == "demo":
@@ -365,8 +416,9 @@ def main() -> None:
         ],
         "relations": [{"id": "r-components-states", "from": "components", "to": "states", "label": "查看状态", "trigger": "data-nav=states"}],
     }
-    write_once(workspace / "living-prd.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-    write_once(workspace / ".gitignore", "node_modules/\nexports/\n")
+    files[Path(".gitignore")] = b"node_modules/\nexports/\n"
+    files[Path("living-prd.json")] = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
+    write_missing(workspace, files)
     print(workspace)
 
 
