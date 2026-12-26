@@ -48,6 +48,17 @@ test('local API validates before saving, isolates exports and rejects linked fol
   });
   const [log] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(5000) });
   const base = log.toString().trim().split(' ').at(-1);
+  const origin = new URL(base).origin;
+  const read = headers => fetch(base + '/api/manifest', { headers });
+  assert.equal((await read({ origin })).status, 200);
+  assert.equal((await read({ origin: 'null' })).status, 403);
+  assert.equal((await read({ 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  for (const [method, endpoint] of [['PUT', 'file'], ['POST', 'export']]) {
+    const response = await fetch(base + '/api/' + endpoint, {
+      method, headers: { origin: 'https://example.org' }, body: '{}',
+    });
+    assert.equal(response.status, 403);
+  }
   const put = (file, value, expectedContent) => fetch(base + '/api/file', { method: 'PUT', body: JSON.stringify({ path: file, expectedContent, content: JSON.stringify(value) }) });
   const file = 'annotations/components.json';
   const original = fs.readFileSync(path.join(cwd, file), 'utf8');

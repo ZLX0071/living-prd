@@ -20,7 +20,7 @@ export function prepare() {
   const button = $('#generate-btn');
   const [company, role] = document.querySelectorAll('.field input');
   hint.setAttribute('role', 'status');
-  hint.textContent = '本地演示使用预设题单，不上传岗位信息。';
+  hint.textContent = '演示使用预设题单，不上传岗位信息。';
   jd.oninput = () => {
     $('#jd-counter').textContent = lengthOf(jd.value);
     button.disabled = lengthOf(jd.value) > 6000;

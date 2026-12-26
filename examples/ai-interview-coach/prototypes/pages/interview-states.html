@@ -63,6 +63,6 @@ mount(shell({ active: 'interview-session', nav, content: `
     </article>
   </section>
 </main>` }));
-const retry = document.querySelector('button:not(:disabled)');
+const retry = document.querySelector('main button:not(:disabled)');
 retry.onclick = () => retry.closest('.row').textContent = '已重新发送（演示）';
 </script></body></html>

@@ -58,7 +58,7 @@ Living PRD 是一个遵循 [Agent Skills](https://agentskills.io/) 规范的 Ski
 
 ## 快速开始
 
-**在线 Demo**：[https://zlx0071.github.io/living-prd/](https://zlx0071.github.io/living-prd/) —— 无需安装，直接点击体验样例工作区的可交互原型。
+**在线 Demo**：[https://zlx0071.github.io/living-prd/](https://zlx0071.github.io/living-prd/) —— 无需安装。选择「体验交互原型」或「先读岗位准备 PRD」。七页原型均可通过「查看文档」阅读对应模块，按 Esc 或「返回原型」继续填写。首页的工作区预览为截图，保存、标注与导出需要启动本地服务。
 
 ### 本地体验
 

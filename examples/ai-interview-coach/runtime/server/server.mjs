@@ -56,7 +56,20 @@ function dataUrlToBuffer(value) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    // A loopback listener alone does not establish the browser's request origin.
+    const host = req.headers.host;
+    const localPort = server.address().port;
+    if (host !== `127.0.0.1:${localPort}` && host !== `localhost:${localPort}`) {
+      return json(res, 403, { error: '请使用服务启动时显示的本机地址。' });
+    }
+    const origin = `http://${host}`;
+    const url = new URL(req.url, origin);
+    if (url.origin !== origin || (req.headers.origin !== undefined && req.headers.origin !== origin) ||
+        (url.pathname.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site')) {
+      return json(res, 403, { error: '请从当前工作区访问本地服务。' });
+    }
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     if (req.method === 'GET' && url.pathname === '/api/manifest') return json(res, 200, loadManifest());
     if (req.method === 'GET' && url.pathname === '/api/file') {
       const relative = url.searchParams.get('path');

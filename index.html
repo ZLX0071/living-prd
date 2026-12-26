@@ -20,6 +20,14 @@
   p { margin:16px 0 26px; color:#555; max-width:26em }
   .cta,button { display:inline-block; font:inherit; font-size:14px; padding:10px 16px; border:1px solid #ddd; background:white; color:inherit; text-decoration:none; border-radius:6px; cursor:pointer }
   .cta,button[aria-pressed=true] { background:#171717; border-color:#171717; color:white }
+  .entry { display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:14px }
+  .intro p { margin-bottom:18px }
+  .hint { font-size:13px; color:#595959; margin-top:14px }
+  .preview-label { display:block; margin-bottom:10px; font-size:13px; color:#595959 }
+  #local p { max-width:60em; margin:0 0 16px }
+  #local pre { padding:16px; background:#fff; border:1px solid #ddd; border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere }
+  #local { padding-bottom:20px; scroll-margin-top:20px }
+  footer { flex-wrap:wrap }
   figure { margin:0; min-width:0 }
   img { display:block; width:100%; aspect-ratio:1.6; object-fit:cover; object-position:top; border:1px solid #ddd; border-radius:6px }
   .zoom { position:relative; display:block; cursor:zoom-in }
@@ -51,12 +59,16 @@
   <header><strong><span class="brand">LP</span>Living PRD</strong><a href="https://github.com/ZLX0071/living-prd">GitHub ↗</a></header>
   <section class="intro">
     <div>
-      <small>PRODUCT DEMO　/　01</small>
+      <small>在线演示　/　无需安装</small>
       <h1>AI 面试陪练</h1>
-      <p>从岗位准备到错题重练，体验一份可以操作的产品需求文档。切换预览，查看本地工作区的三种视图。</p>
-      <a class="cta" href="examples/ai-interview-coach/prototypes/pages/prep-home.html">开始体验　→</a>
+      <p>填写示例岗位，试答一道面试题，再查看固定报告。每页都能打开对应文档，核对交互规则。</p>
+      <div class="entry"><a class="cta" href="examples/ai-interview-coach/prototypes/pages/prep-home.html">体验交互原型　→</a>
+        <a href="examples/ai-interview-coach/prototypes/pages/prep-home.html#doc">先读岗位准备 PRD</a>
+      </div>
+      <div class="hint">演示使用预设题目，刷新后重置。<a href="#local">在本地编辑、标注与导出</a></div>
     </div>
     <figure>
+      <span class="preview-label">本地工作区截图 · 可切换视图并查看原图</span>
       <a class="zoom" href="docs/images/05-prototype-compare.png" target="_blank" rel="noopener">
         <img id="preview" src="docs/images/05-prototype-compare.png" alt="原型对照">
         <span>查看原图 ↗</span>
@@ -68,13 +80,21 @@
       </figcaption>
     </figure>
   </section>
-  <h2>体验流程</h2>
+  <h2 id="flow-title">体验流程</h2>
   <div class="grid" id="flow"></div>
   <h2>状态与组件</h2>
   <div class="grid" id="reference"></div>
-  <h2>安装 Living PRD Skill</h2>
+  <section id="local">
+    <h2>在本地编辑示例</h2>
+    <p>在线原型只供体验和阅读。要保存文档、添加标注或导出资料包，请下载或克隆 <a href="https://github.com/ZLX0071/living-prd">GitHub 仓库</a>，安装 Node.js 22 或 24，在仓库根目录运行以下命令。</p>
+    <pre><code>cd examples/ai-interview-coach
+npm ci
+npm run dev</code></pre>
+    <p>打开终端显示的本地地址。修改会写入示例目录，建议先复制一份再试。</p>
+  </section>
+  <h2>用 Skill 创建自己的工作区</h2>
   <div class="install"><code>npx skills add ZLX0071/living-prd</code><button id="copy">复制命令</button></div>
-  <footer>本地演示使用预设题目和固定报告，不调用 AI 服务。<span>MIT License</span></footer>
+  <footer>演示不调用 AI 服务，请仅使用测试数据。<span>MIT License</span></footer>
 </main>
 <script>
 const pages = [
@@ -102,7 +122,7 @@ controls.forEach(button => button.onclick = () => {
   preview.closest("a").href = preview.src;
 });
 document.querySelector('#copy').onclick = async event => {
-  const command = document.querySelector('code').textContent;
+  const command = document.querySelector('.install code').textContent;
   try {
     await navigator.clipboard.writeText(command);
     event.target.textContent = '已复制';

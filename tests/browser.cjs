@@ -2,6 +2,7 @@
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
 const site = 'http://127.0.0.1:' + Number(process.env.SITE_PORT || 49372);
+const home = site + (process.env.SITE_PREFIX || '/');
 const workspace = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 49373);
 async function check(browser,width) {
   const page = await browser.newPage({viewport:{width,height:900}});
@@ -19,7 +20,20 @@ async function check(browser,width) {
   async function layout() {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),page.url());
   }
-  await page.goto(site);
+  // Keep clipboard tests inside the browser fixture.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async text => { window.copiedText = text; } }
+  }));
+  await page.goto(home);
+  await click('#copy');
+  assert.equal(await page.evaluate(() => window.copiedText),'npx skills add ZLX0071/living-prd');
+  await click('a[href$="#doc"]');
+  await page.getByRole('heading',{name:'岗位准备与题单', exact:true}).waitFor();
+  await click('.reader form button');
+  await page.waitForSelector('.reader',{state:'detached'});
+  assert.equal(new URL(page.url()).hash,'');
+  await click('.wordmark');
+  await page.waitForURL(home + '#flow-title');
   await click('[data-image="08-global-canvas"]');
   await page.locator("#preview").evaluate(img => img.decode());
   assert.equal(await page.getAttribute("#preview","alt"),"全局画布");
@@ -28,14 +42,41 @@ async function check(browser,width) {
   await original.waitForLoadState();
   assert.equal(original.url(),await page.locator('#preview').evaluate(img=>img.src));
   await original.close();
-  const links = await page.locator('a[href*="prototypes/pages"]').evaluateAll(nodes => [...new Set(nodes.map(n=>n.href))]);
-  assert.equal(links.length,7);
-  for (const url of links) {
-    await page.goto(url);
+  const titles = ['岗位准备与题单','模拟面试','报告与错题本','报告与错题本','模拟面试','组件与状态','组件与状态'];
+  const cards = page.locator('a.card');
+  assert.equal(await cards.count(),titles.length);
+  for (const [index,title] of titles.entries()) {
+    await cards.nth(index).click();
     await page.waitForSelector('main');
+    assert.ok(page.url().startsWith(home + 'examples/ai-interview-coach/prototypes/pages/'));
     await layout();
+    await click('#show-doc');
+    await page.waitForSelector('.reader table');
+    assert.equal(await page.innerText('.reader h1'),title);
+    assert.ok(await page.locator('.reader').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.reader',{state:'detached'});
+    if (page.url().endsWith('interview-states.html')) {
+      await page.getByRole('button',{name:'重试',exact:true}).click();
+      await page.getByText('已重新发送（演示）').waitFor();
+    }
+    await click('.wordmark');
+    await page.waitForURL(home + '#flow-title');
   }
-  await page.goto(links.find(url=>url.endsWith('prep-home.html')));
+  await click('.cta');
+  await page.fill('#company','临时岗位');
+  await page.route('**/prd/05-prep-planner.md',route=>route.fulfill({status:503}),{times:1});
+  await click('#show-doc');
+  await click('.reader article button');
+  await page.waitForSelector('.reader table');
+  await click('.reader form button');
+  assert.equal(await page.inputValue('#company'),'临时岗位');
+  await click('#show-doc');
+  await click('.reader footer a');
+  await page.waitForURL(home + '#local');
+  assert.match(await page.innerText('#local'),/npm run dev/);
+  assert.match(await page.innerText('.install code'),/^npx skills add/);
+  await click('.cta');
   await click('#generate-btn');
   assert.match(await page.innerText('#generate-hint'),/公司/);
   await page.fill('#company','测试公司');
@@ -53,6 +94,10 @@ async function check(browser,width) {
   await click('#send-btn');
   assert.match(await page.innerText('.composer'),/当前 0/);
   await page.fill('#answer-input','这是测试回答'.repeat(5));
+  await click('#show-doc');
+  await page.waitForSelector('.reader table');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.inputValue('#answer-input'),'这是测试回答'.repeat(5));
   await page.press('#answer-input','Enter');
   assert.match(await page.innerText('#session-progress'),/2\/10/);
   await click('.session-links a:last-child');
@@ -88,6 +133,9 @@ async function check(browser,width) {
   await page.keyboard.press('Escape');
   await click('#export-button');
   const [download] = await Promise.all([page.waitForEvent('download'),click('#export-download-button')]);
+  const markdown = require('node:fs').readFileSync(await download.path(),'utf8');
+  assert.match(markdown,/模拟面试/);
+  assert.match(markdown,/面试边界状态/);
   assert.equal(download.suggestedFilename(),'mock-interview-feishu-notion.md');
   await page.keyboard.press('Escape');
   await click('[data-view="canvas"]');
