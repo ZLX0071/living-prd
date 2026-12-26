@@ -1,3 +1,5 @@
+import { checkDemo, selectedFiles } from './demo.mjs';
+import { checkReferences } from '../public/trace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertAnnotations, loadManifest, safeRelative, workspace } from './lib.mjs';
@@ -84,6 +86,44 @@ else {
   if (typeof plan.hidden !== 'boolean') errors.push('Module plan hidden must be boolean');
 }
 
+// Draft validation remains available before the first functional module exists.
+if (process.argv.includes('--delivery')) {
+  if (plan?.hidden !== true) errors.push('G5: 隐藏计划模块后再交付');
+  const business = manifest.modules.filter(m => (m.kind ?? 'prd') === 'prd' && m.pages.length);
+  if (!business.length) errors.push('G5: 尚无绑定原型的正式模块');
+  const checkpoints = new Set(['shaping-brief', 'code-evidence', 'plan', 'design-system', 'foundation']);
+  for (const module of manifest.modules) {
+    if (((module.kind ?? 'prd') === 'prd' || checkpoints.has(module.id)) && module.status !== 'approved') {
+      errors.push(`G5: 未确认 ${module.id}`);
+    }
+  }
+}
+
+const source = manifest.product.source;
+const inspectFiles = process.argv.includes('--evidence-file');
+if (inspectFiles && (source?.mode !== 'demo' || source.evidenceVersion !== 1)) {
+  errors.push('--evidence-file 需要启用证据编号的 Demo 工作区');
+}
+if (source?.mode === 'demo' && (process.argv.includes('--delivery') || inspectFiles)) {
+  const read = file => fs.readFileSync(safeRelative(file).absolute, 'utf8');
+  try {
+    const evidence = read('shaping/00-code-evidence.md');
+    const design = read('reference/DESIGN.md');
+    if (source.evidenceVersion === 1) {
+      const modules = manifest.modules.filter(m=>(m.kind ?? 'prd') === 'prd')
+        .map(m=>({id:m.id,markdown:read(m.prd),hasPages:m.pages.length>0}));
+      const brief = read('shaping/06-shaped-brief.md');
+      const files = selectedFiles(process.argv.slice(2), path.resolve(workspace,source.path));
+      errors.push(...checkDemo({source,evidence,brief,design,modules},files));
+      if (files.size && !errors.length) console.log('已核对证据行号范围，文件数 ' + files.size);
+    } else if (source.evidenceVersion !== undefined) {
+      errors.push('不支持的 Demo 证据版本');
+    } else if (!/\S+:[1-9]\d*/.test(evidence) || !design.split('\n').some(line=>line.trim() && !line.startsWith('#'))) {
+      errors.push('Demo 缺少代码证据或设计内容');
+    }
+  } catch (error) { errors.push('Demo: ' + error.message); }
+}
+
 const navNumbers = new Set();
 for (const module of manifest.modules || []) {
   if (module.kind === 'process' && module.id !== 'plan') errors.push('Only plan can have kind process');
@@ -113,6 +153,8 @@ for (const page of manifest.pages || []) {
   try {
     const annotations = JSON.parse(fs.readFileSync(safeRelative(page.annotationFile).absolute, 'utf8'));
     assertAnnotations(page, annotations);
+    const owner = manifest.modules.find(m => m.id === page.moduleId);
+    checkReferences(fs.readFileSync(safeRelative(owner.prd).absolute, 'utf8'), annotations.annotations);
   } catch (error) { errors.push(`Invalid annotations for ${page.id}: ${error.message}`); }
 }
 

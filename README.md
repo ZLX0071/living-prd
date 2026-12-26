@@ -32,6 +32,10 @@ Living PRD 是一个遵循 [Agent Skills](https://agentskills.io/) 规范的 Ski
 | **G4 逐模块交付** | 逐个提交 PRD + 原型 + 标注，逐一审核 |
 | **G5 全局收口** | 全量检查模块、页面、状态、标注和导出 |
 
+先在定型摘要记录待审版本和决定，后续逐关追加到板块计划。退回时保留原因，规则变更后只重审受影响的交付物。生成文件或自动化通过不代表用户批准。
+
+开发期间使用 `npm run validate`。G5 隐藏计划后再运行 `npm run validate -- --delivery`，检查定型摘要、计划、设计参考和正式模块的确认状态，以及业务原型是否存在。新建标注可关联当前文档的功能标题，例如 `### F-book-01 选择时段`。浏览器会提示目标丢失或编号不符，仍需逐项验证时长、权限和失败恢复等实际行为。
+
 ### 🎨 可视化底座
 
 底座（Runtime）是一个本地 Web 应用，提供：
@@ -104,6 +108,14 @@ npx skills add "/path/to/living-prd" -a codex --copy
 **从 Demo 代码开始：**
 
 > "用 living-prd 从这个 Demo 代码还原产品 PRD：[代码目录路径]"
+
+在已安装 Skill 的项目中也可手动初始化。把 `./demo` 换成源码目录，工作区放在源码之外。
+
+```bash
+python3 .agents/skills/living-prd/scripts/init_living_prd.py --source-mode demo --source-path ./demo --root ./review-workspace --name 初选 --type Web
+```
+
+初始化只生成模板。Agent 需先还原实现事实，再请你确认哪些行为应保留或修改。新 Demo 的 G5 校验会追踪代码证据、产品决定、设计来源和功能条目。已有独立规范时追加 `--design-source` 和规范位置。详见[代码还原与行号复核](references/code-demo-intake.md)。
 
 ### 工作区初始化与底座
 

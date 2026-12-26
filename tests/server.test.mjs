@@ -17,7 +17,7 @@ function fixture(t) {
 }
 
 test('template and example use the same server', () => {
-  for (const file of ['lib.mjs', 'server.mjs', 'validate.mjs']) {
+  for (const file of ['lib.mjs', 'server.mjs', 'validate.mjs', 'demo.mjs']) {
     assert.equal(fs.readFileSync(path.join(example, 'runtime/server', file), 'utf8'),
       fs.readFileSync(new URL('../assets/runtime/runtime/server/' + file, import.meta.url), 'utf8'));
   }

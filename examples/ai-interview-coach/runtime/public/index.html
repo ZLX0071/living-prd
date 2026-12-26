@@ -35,6 +35,7 @@
     <form id="note-form">
       <strong id="note-heading">添加标注</strong>
       <label>标题<input id="note-title" required autofocus placeholder="例如：空状态操作"></label>
+      <label id="rule-label" hidden>关联 PRD 规则<select id="note-rule"></select></label>
       <label>说明（可选）<textarea id="note-body" rows="4" placeholder="补充交互规则或引用 PRD 小节"></textarea></label>
       <div id="note-status" role="alert"></div>
       <div class="actions">

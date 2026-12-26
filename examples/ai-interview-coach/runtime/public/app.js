@@ -1,3 +1,4 @@
+import { checkReferences, inspectTarget, requirementIds } from './trace.mjs';
 import { marked } from '/vendor/marked.js';
 import mermaid from '/vendor/mermaid.js';
 import { buildFeishuNotionMarkdown } from './export-markdown.mjs';
@@ -150,6 +151,7 @@ async function renderDocument(content) {
   await renderMarkdownInto($('#markdown'), content);
   if (current !== state.module) return;
   await renderMarkdownInto($('#split-markdown'), content);
+  if (state.page?.moduleId === current.id) renderAnnotationList();
 }
 
 async function renderMarkdownInto(container, content) {
@@ -233,6 +235,7 @@ function renderPrototype() {
       const navigated = state.manifest.pages.find((page) => page.file === relative);
       if (navigated && navigated.id !== state.page.id) selectPage(navigated.id);
     } catch {}
+    renderAnnotationList();
     renderBubbles();
   });
   renderBubbles();
@@ -282,6 +285,9 @@ function openNoteDialog(x, y) {
   const status = $('#note-status');
   const page = state.page;
   form.reset();
+  const rules = requirementIds(state.currentMarkdown);
+  $('#rule-label').hidden = !rules.length;
+  $('#note-rule').replaceChildren(new Option('不关联', ''), ...rules.map(id => new Option(id, id)));
   status.textContent = '';
   $('#note-heading').textContent = '添加标注 · ' + page.title;
   const save = $('#note-save');
@@ -305,6 +311,7 @@ function openNoteDialog(x, y) {
       number, coordinateSpace: 'document', x, y,
       title: title.value.trim(), content: $('#note-body').value.trim(), status: 'active'
     };
+    if ($('#note-rule').value) draft.requirementId = $('#note-rule').value;
     status.textContent = '保存中…';
     for (const field of form.elements) field.disabled = true;
     try {
@@ -330,7 +337,7 @@ function annotationPosition(item) {
   if (!frameWindow || !frameDocument) return item.coordinateSpace === 'document' ? null : { x: item.x, y: item.y };
   if (item.target) {
     try {
-      const target = frameDocument.querySelector(item.target);
+      const { target } = inspectTarget(frameDocument, item);
       if (target) {
         const rect = target.getBoundingClientRect();
         const anchorX = Number.isFinite(item.anchor?.x) ? item.anchor.x : .5;
@@ -348,6 +355,7 @@ function annotationPosition(item) {
 async function persistAnnotations(draft) {
   const page = state.page;
   const data = JSON.parse(state.annotationBase);
+  checkReferences(state.currentMarkdown, [draft]);
   data.annotations.push(draft);
   const content = JSON.stringify(data, null, 2) + '\n';
   await saveFile(page.annotationFile, content, state.annotationBase);
@@ -356,9 +364,21 @@ async function persistAnnotations(draft) {
   renderBubbles();
 }
 
+function annotationHint(item) {
+  if (item.status === 'resolved') return '<small>已解决</small>';
+  const hints = [];
+  if (item.requirementId) {
+    try { checkReferences(state.currentMarkdown, [item]); hints.push(item.requirementId); }
+    catch (error) { hints.push(error.message); }
+  }
+  const { warning } = inspectTarget(state.frame?.contentDocument, item);
+  if (warning) hints.push(warning + '，按备用坐标定位');
+  return hints.length ? '<small>' + escapeHtml(hints.join(' · ')) + '</small>' : '';
+}
+
 function renderAnnotationList() {
   const root = $('#annotation-list');
-  root.innerHTML = '<h2>页面标注</h2>' + (state.annotations.length ? state.annotations.map((item) => `<div class="annotation-item ${state.selectedAnnotation === item.id ? 'selected' : ''}" data-annotation="${escapeHtml(item.id)}"><strong><span class="annotation-number">${item.number}</span>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.content)}</p></div>`).join('') : '<div class="empty">点击“添加标注”，再在原型的准确位置落点。</div>');
+  root.innerHTML = '<h2>页面标注</h2>' + (state.annotations.length ? state.annotations.map((item) => `<div class="annotation-item ${state.selectedAnnotation === item.id ? 'selected' : ''}" data-annotation="${escapeHtml(item.id)}"><strong><span class="annotation-number">${item.number}</span>${escapeHtml(item.title)}</strong>${annotationHint(item)}<p>${escapeHtml(item.content)}</p></div>`).join('') : '<div class="empty">点击“添加标注”，再在原型的准确位置落点。</div>');
   root.querySelectorAll('[data-annotation]').forEach((item) => item.addEventListener('click', () => focusAnnotation(item.dataset.annotation)));
 }
 
@@ -370,9 +390,8 @@ function focusAnnotation(id) {
   state.inspectorOpen = true;
   updateAnnotationControls();
   updateReviewLayout();
-  let target;
-  try { if (item.target) target = state.frame?.contentDocument?.querySelector(item.target); }
-  catch { toast('标注选择器无效，请检查源文件'); }
+  const { target, warning } = inspectTarget(state.frame?.contentDocument, item);
+  if (warning) toast(warning + '，请核对标注 ' + item.number);
   if (!target && item.coordinateSpace === 'document' && state.frame) {
     const doc = state.frame.contentDocument.documentElement;
     state.frame.contentWindow.scrollTo({ top: item.y * doc.scrollHeight - doc.clientHeight / 2, behavior: 'smooth' });
@@ -408,6 +427,7 @@ function setView(view) {
 
 function setInspectorTab(tab) {
   state.inspectorTab = tab;
+  if (tab === 'annotations') renderAnnotationList();
   state.inspectorOpen = true;
   updateReviewLayout();
 }
@@ -428,7 +448,12 @@ function renderCanvas() {
   ensureCanvasPositions();
   const canvas = $('#canvas');
   canvas.style.transform = `scale(${state.zoom})`;
-  const cards = pages.map((page) => `<article class="canvas-card" data-page="${page.id}"><header><strong>${escapeHtml(page.title)}</strong><span class="mono">${page.device}</span></header><iframe src="/content/${encodeURI(page.file)}"></iframe></article>`).join('');
+  const cards = pages.map(page => {
+    const {width, height} = page.viewport;
+    const scale = Math.min(438 / width, 264 / height);
+    const left = (438 - width * scale) / 2;
+    return `<article class="canvas-card" data-page="${page.id}"><header><strong>${escapeHtml(page.title)}</strong><span class="mono">${page.device}</span></header><iframe title="${escapeHtml(page.title)}" tabindex="-1" style="width:${width}px;height:${height}px;transform:translateX(${left}px) scale(${scale})" src="/content/${encodeURI(page.file)}"></iframe></article>`;
+  }).join('');
   canvas.innerHTML = `<svg><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#666"/></marker></defs><g id="canvas-relations"></g></svg>${cards}`;
   canvas.querySelectorAll('.canvas-card').forEach((card) => {
     bindCanvasDrag(card);
@@ -509,6 +534,7 @@ function updateCanvasGeometry() {
   const svg = canvas.querySelector('svg'); svg.setAttribute('width', width); svg.setAttribute('height', height);
   for (const card of canvas.querySelectorAll('.canvas-card')) { const p = state.canvasPositions.get(card.dataset.page); card.style.left = `${p.x}px`; card.style.top = `${p.y}px`; }
   const pages = new Map(state.manifest.pages.map((page) => [page.id, page]));
+  const edges = new Set(state.manifest.relations.map(edge => edge.from + '/' + edge.to));
   $('#canvas-relations').innerHTML = state.manifest.relations.map((relation) => {
     if (!pages.has(relation.from) || !pages.has(relation.to)) return '';
     const from = state.canvasPositions.get(relation.from), to = state.canvasPositions.get(relation.to);
@@ -523,7 +549,11 @@ function updateCanvasGeometry() {
       return `<path d="M${start},${edge} V${lane} H${end} V${edge}" fill="none" stroke="#666" stroke-width="2" marker-end="url(#arrow)"/><text x="${(start + end) / 2}" y="${lane - 6}" text-anchor="middle" font-size="12">${escapeHtml(relation.label)}</text>`;
     }
     if (Math.abs(dx) >= Math.abs(dy)) {
-      x1 = dx >= 0 ? from.x + cardW : from.x; y1 = from.y + cardH / 2; x2 = dx >= 0 ? to.x : to.x + cardW; y2 = to.y + cardH / 2;
+      const offset = edges.has(relation.to + '/' + relation.from) ? -Math.sign(dx) * 35 : 0;
+      x1 = dx >= 0 ? from.x + cardW : from.x;
+      x2 = dx >= 0 ? to.x : to.x + cardW;
+      y1 = from.y + cardH / 2 + offset;
+      y2 = to.y + cardH / 2 + offset;
       const bend = Math.max(70, Math.abs(x2 - x1) / 2); c1x = x1 + Math.sign(x2 - x1 || 1) * bend; c1y = y1; c2x = x2 - Math.sign(x2 - x1 || 1) * bend; c2y = y2;
     } else {
       x1 = from.x + cardW / 2 + Math.sign(dy) * 60; y1 = dy >= 0 ? from.y + cardH : from.y; x2 = to.x + cardW / 2 + Math.sign(dy) * 60; y2 = dy >= 0 ? to.y : to.y + cardH;
@@ -670,6 +700,7 @@ async function collectModuleExportData() {
     annotationsByPage[page.id] = JSON.parse(await getFile(page.annotationFile)).annotations || [];
   }
   const prd = await getFile(state.module.prd);
+  for (const page of pages) checkReferences(prd, annotationsByPage[page.id]);
   return { pages, annotationsByPage, prd };
 }
 

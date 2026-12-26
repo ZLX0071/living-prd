@@ -121,6 +121,7 @@
 ### 不变条件
 
 - `schemaVersion` 必须是 `1`。
+- 新 Demo 使用 `product.source.evidenceVersion: 1`。代码路径相对工作区，证据中的行号路径相对 Demo 根目录。独立规范若为现有本地文件则记录工作区相对路径，其他来源标识保留原文。旧清单缺少证据版本时继续按旧格式做基础检查。具体编号和校验见 [代码还原](code-demo-intake.md)。
 - `product.source.mode` 必须为 `idea` 或 `demo`。Demo 模式还必须记录非空 `source.path`，并提供 `code-evidence` 模块：`kind: "shaping"`、`navNumber: "C1"`、`shaping/00-code-evidence.md`。
 - 正式 PRD 必须包含 `product-definition`、`users-and-needs`、`stories-and-journey`、`metrics-and-north-star` 四个基础模块；不得以 shaping 文件代替。后续功能模块同样使用 `kind: "prd"`。
 - 两种入口都包含竞品分析（`S0`，引用 `shaping/00-competitive-analysis.md`）与 7 个常规 `shaping` 模块（`S1`–`S7`，分别引用 `shaping/00-intake.md` 至 `shaping/06-shaped-brief.md`）。
@@ -159,6 +160,8 @@
 }
 ```
 
+- 功能标注可设 `"requirementId": "F-book-01"`，对应所属模块 Markdown 中唯一的 `### F-book-01 选择时段` 标题。编号使用 F、短横分隔的小写字母数字模块名和末尾数字。旧标注无此字段仍可读。已解决条目保留历史引用。有效引用缺失或重复时，校验和两种导出会报错。
+- 目标元素可用 `data-requirement="F-book-01"` 标明规则。浏览器对照时核对选择器唯一性、当前可见性和编号；动态页面请切换到对应状态后再次点击标注。
 - `target` 是同源原型页中的稳定 CSS 选择器，优先使用唯一 ID 或 `data-annotation-anchor`；不要依赖易变化的 `nth-child`、显示文案或长层级选择器。
 - `anchor.x/y` 是目标元素内部的相对锚点，均为 `0..1`；默认 `{ "x": 0.5, "y": 0.5 }`。为避免遮挡正文，通常使用目标边缘，如 `{ "x": 1, "y": 0.5 }`。
 - `coordinateSpace: "document"` 表示 `x/y` 相对完整可滚动文档归一化，而不是当前可见视口；它是 `target` 失效时的回退位置。

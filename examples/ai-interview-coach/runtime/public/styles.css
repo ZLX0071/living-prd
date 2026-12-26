@@ -86,7 +86,7 @@ select { height:34px; max-width:300px; padding:0 28px 0 10px; border:1px solid v
 .canvas-card.dragging { z-index:3; border-color:var(--ink); }
 .canvas-card header { height:34px; padding:0 10px; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--hairline); font-size:12px; cursor:grab; user-select:none; }
 .canvas-card.dragging header { cursor:grabbing; }
-.canvas-card iframe { width:1440px; height:900px; border:0; transform:scale(.305); transform-origin:top left; pointer-events:none; }
+.canvas-card iframe { border:0; transform-origin:top left; pointer-events:none; }
 #editor { width:min(1000px,92vw); height:82vh; padding:0; border:1px solid #c9c9c9; border-radius:6px; background:white; }
 #editor::backdrop { background:rgba(23,23,23,.28); }
 .editor-head { height:52px; padding:0 14px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--hairline); }
@@ -161,3 +161,6 @@ select { height:34px; max-width:300px; padding:0 28px 0 10px; border:1px solid v
 #note-status:empty { display:none; }
 .annotation-item p { white-space:pre-wrap; overflow-wrap:anywhere; }
 #export-status { overflow-wrap:anywhere; }
+
+.annotation-item small { display:block; overflow-wrap:anywhere; margin-top:6px; }
+#note-form [hidden] { display:none; }

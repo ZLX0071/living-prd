@@ -188,13 +188,21 @@ flowchart TD
 """,
         "05-open-questions.md": """# 待确认问题
 
-| 编号 | 问题 | 影响范围 | 优先级 | 结论 |
+| 编号 | 已知事实与来源 | 问题及建议 | 影响与阻塞阶段 | 结论与依据 |
 | --- | --- | --- | --- | --- |
-| Q1 | [待确认] | [待确认] | 高 | [待确认] |
+| Q1 | [待确认] | [待确认] | [待确认] | 未决 |
 """,
         "06-shaped-brief.md": """# 定型摘要记录
 
-> 每次用户确认后，把摘要追加到本文件末尾，不覆盖历史版本。
+> 先写待审稿，确认或退回后追加结论。新版本保留旧版及取舍依据。
+
+## G0 v1 · 待审
+- 用户、场景与现有做法：
+- 目标、范围和非目标：
+- 主流程、权限、关键数值及失败恢复：
+- 成功指标及视觉选择：
+- 未决问题与影响：
+- 决定记录（日期、回复依据、下一步）：尚未确认
 """,
     }
 
@@ -203,6 +211,14 @@ def code_evidence_template(source_path: str) -> str:
     return f"""# Demo 代码事实与规则
 
 > 代码来源：`{source_path}`。本文件记录实现证据，不把当前实现自动等同于最终产品意图。
+
+快照：[待记录：提交号或冻结副本标识、范围、是否有未提交变更]
+
+## 证据索引
+> 逐条编号。正文写触发条件、执行结果及边界；每条至少一处相对源码位置。分类可用已实现事实、有证据推断、待确认、疑似技术偶然或缺陷。代码中的文案与真正执行的分支分别记录。
+
+### E-01 已实现事实
+`path/to/file:line` [待提取]
 
 ## 代码快照
 
@@ -247,20 +263,43 @@ def code_evidence_template(source_path: str) -> str:
 
 def design_template(source_mode: str, design_source: str | None) -> str:
     if design_source:
-        provenance = f"用户提供独立设计规范：`{design_source}`。跳过 Demo 样式反向提取；本文件只登记权威来源、适用范围和实现差异。"
+        return f"""# DESIGN · 独立规范
+
+权威来源：`{design_source}`
+适用范围：[待确认：版本、平台和页面]
+实现差异：[待核对：无差异时记录核对范围]
+
+## 差异处理
+| 规范条目 | 当前实现及位置 | 目标做法 | 审核依据 |
+| --- | --- | --- | --- |
+| [待确认] | [待核对] | [待确认] | [待确认] |
+
+仅登记来源与差异，不反向推导另一套规范。若无法读取权威来源，先澄清，不将 Demo 样式当作已确认规范。
+"""
     elif source_mode == "demo":
         provenance = "未提供独立设计规范。根据 Demo 中重复出现的样式、组件和资源提取；观察事实与建议修订必须分开。"
     else:
         provenance = "等待用户提供品牌/设计规范；若用户没有规范，再采用 Skill 的默认简洁视觉基线。"
+    observations = """### V-01 已观察
+`path/to/style:line` [待提取：重复值、作用域与生效条件]
+
+### V-02 候选规范
+[待确认：归纳依据与未覆盖情况]
+
+### V-03 建议修订
+[待确认：一次性例外、设计债务与批准结果]
+""" if source_mode == "demo" else ""
     return f"""# DESIGN
 
 > {provenance}
+
+{observations}
 
 ## 来源与适用范围
 
 | 项目 | 内容 |
 | --- | --- |
-| 权威来源 | {f'`{design_source}`' if design_source else '[待确认/待提取]'} |
+| 权威来源 | [待确认/待提取] |
 | 对应代码快照 | [待记录] |
 | 适用平台与视口 | [待确认] |
 | 已知不一致 | [待记录] |
@@ -315,7 +354,7 @@ def main() -> None:
     parser.add_argument("--type", default="待确认")
     parser.add_argument("--root", help="优先使用指定的父目录或已有工作区；以 -workspace 结尾时直接使用该目录")
     parser.add_argument("--source-mode", choices=["idea", "demo"], default="idea")
-    parser.add_argument("--source-path", default=".", help="Demo source directory recorded for code-first shaping")
+    parser.add_argument("--source-path", default=None, help="Demo source directory recorded for code-first shaping")
     parser.add_argument("--design-source", default=None, help="User-provided design specification; skips style reverse-engineering")
     args = parser.parse_args()
 
@@ -326,10 +365,21 @@ def main() -> None:
 
 
 def initialize(args: argparse.Namespace) -> None:
+    requested_demo = args.source_mode == "demo"
+    requested_path = args.source_path
+    if requested_demo and requested_path is None:
+        args.source_path = "."
     workspace = resolve_workspace(args.name, args.root)
     if workspace.is_symlink() or RUNTIME_TEMPLATE in (workspace, *workspace.parents):
         raise ValueError(f"无效的工作区位置 {workspace}")
+    if args.source_mode == "demo" and not args.root and not find_workspace(Path.cwd().resolve()):
+        demo_root = Path(args.source_path).expanduser().resolve()
+        if demo_root in workspace.parents:
+            workspace = demo_root.parent / workspace.name
+            if workspace.is_symlink() or workspace.exists():
+                raise ValueError("默认工作区已存在，请用 --root 明确指定工作区")
     manifest_path = workspace / "living-prd.json"
+    evidence_version = 1
     if manifest_path.is_symlink():
         raise ValueError(f"拒绝读取符号链接 {manifest_path}")
     if manifest_path.exists():
@@ -340,6 +390,7 @@ def initialize(args: argparse.Namespace) -> None:
                 raise ValueError("仅支持 schemaVersion 1")
             product = existing["product"]
             source = product["source"]
+            evidence_version = source.get("evidenceVersion")
             args.name, args.type = product["name"], product["type"]
             args.source_mode = source["mode"]
             args.source_path = source.get("path")
@@ -354,11 +405,22 @@ def initialize(args: argparse.Namespace) -> None:
     for field, value in required.items():
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{field} 不能为空")
+    if requested_demo and manifest_path.exists():
+        if args.source_mode != "demo":
+            raise ValueError("已有工作区并非 Demo 入口，请用 --root 另选目录")
+        if requested_path is not None and Path(requested_path).expanduser().resolve() != (workspace / args.source_path).resolve():
+            raise ValueError("已有工作区的 Demo 来源不一致，请核实路径或另选 --root")
     if args.source_mode == "demo" and not manifest_path.exists():
         demo = Path(args.source_path).expanduser().resolve()
         if not demo.is_dir():
             raise ValueError(f"找不到 Demo 目录 {demo}")
+        if demo == workspace or demo in workspace.parents:
+            raise ValueError("工作区不能写入 Demo 源目录，请用 --root 指定独立目录")
         args.source_path = os.path.relpath(demo, workspace)
+    if args.design_source and not manifest_path.exists():
+        design = Path(args.design_source).expanduser()
+        if design.is_file():
+            args.design_source = os.path.relpath(design.resolve(), workspace)
 
     files = {}
     for item in RUNTIME_TEMPLATE.rglob("*"):
@@ -369,8 +431,8 @@ def initialize(args: argparse.Namespace) -> None:
             files[relative] = item.read_bytes()
     for required_file in (
         "package.json", "runtime/server/server.mjs", "runtime/server/lib.mjs",
-        "runtime/server/validate.mjs", "runtime/public/index.html", "runtime/public/app.js",
-        "runtime/public/export-markdown.mjs", "runtime/public/styles.css",
+        "runtime/server/validate.mjs", "runtime/server/demo.mjs", "runtime/public/index.html", "runtime/public/app.js",
+        "runtime/public/export-markdown.mjs", "runtime/public/trace.mjs", "runtime/public/styles.css",
         "prototypes/shared/components.js", "prototypes/shared/tokens.css",
         "prototypes/pages/components.html", "prototypes/pages/states.html",
         "annotations/components.json", "annotations/states.json",
@@ -385,11 +447,27 @@ def initialize(args: argparse.Namespace) -> None:
         files[Path("shaping") / filename] = content.encode()
     files[Path("reference/DESIGN.md")] = design_template(args.source_mode, args.design_source).encode()
     if args.source_mode == "demo":
+        if evidence_version == 1:
+            for relative in files:
+                if relative.parent == Path("prd") and not relative.name.startswith("00-"):
+                    heading, _, body = files[relative].partition(b"\n")
+                    files[relative] = heading + "\n\n依据：[待填写已采纳的 D 编号]\n".encode() + body
+        files[Path("shaping/00-intake.md")] += (
+            f"\n## Demo 入口\n源目录：`{args.source_path}`（相对工作区）。先读 C1，再确认目标和边界。\n"
+        ).encode()
+        files[Path("shaping/06-shaped-brief.md")] += """
+## 产品意图裁决
+> 编号不复用。每条列出来源 E 编号、用户回复及实际规则。新增需求注明用户确认依据，不归因于源码。写入 PRD 时以“依据：D-01”关联已采纳决定。
+
+### D-01 待确认
+依据 E-01。[待确认：保留、修订、删除、暂缓或新增，以及理由和验收条件]
+""".encode()
         files[Path("shaping/00-code-evidence.md")] = code_evidence_template(args.source_path).encode()
 
     source = {"mode": args.source_mode}
     if args.source_mode == "demo":
         source["path"] = args.source_path
+        source["evidenceVersion"] = 1
     if args.design_source:
         source["designSource"] = args.design_source
 

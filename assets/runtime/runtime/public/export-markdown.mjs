@@ -56,7 +56,7 @@ export function annotationTable(items) {
   return [
     '| 编号 | 标题 | 说明 | 锚点 | 状态 |',
     '| --- | --- | --- | --- | --- |',
-    ...items.map(item => `| ${inline(item.number)} | ${inline(item.title)} | ${inline(item.content)} | ${anchorOf(item)} | ${item.status === 'resolved' ? '已解决' : '待处理'} |`)
+    ...items.map(item => `| ${inline(item.number)} | ${inline(item.title)}${item.requirementId ? " · " + inline(item.requirementId) : ""} | ${inline(item.content)} | ${anchorOf(item)} | ${item.status === 'resolved' ? '已解决' : '待处理'} |`)
   ];
 }
 

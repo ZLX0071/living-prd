@@ -119,3 +119,47 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("export-markdown.mjs", result.stderr)
         self.assertFalse((self.root / "test-workspace").exists())
+
+    def test_demo_created_outside_read_only_source_and_external_design(self):
+        demo = self.root / '演示'
+        demo.mkdir()
+        spec = self.root / '视觉规范.md'
+        spec.write_text('# 测试规范')
+        workspace = self.invoke('--name', '相册', '--source-mode', 'demo',
+                                '--design-source', '../视觉规范.md', cwd=demo)
+        self.assertEqual(workspace, self.root / '相册-workspace')
+        self.assertEqual(list(demo.iterdir()), [])
+        source = json.loads((workspace / 'living-prd.json').read_text())['product']['source']
+        self.assertEqual(source['evidenceVersion'], 1)
+        self.assertEqual((workspace / source['designSource']).resolve(), spec)
+        design = (workspace / 'reference/DESIGN.md').read_text()
+        self.assertIn('实现差异', design)
+        self.assertNotIn('V-01', design)
+        self.assertNotIn('Design Tokens', design)
+        self.assertIn('E-01', (workspace / 'shaping/00-code-evidence.md').read_text())
+        self.assertIn('D-01', (workspace / 'shaping/06-shaped-brief.md').read_text())
+        self.assertIn('../演示', (workspace / 'shaping/00-intake.md').read_text())
+        self.invoke('--root', demo / 'bad-workspace', '--source-mode', 'demo',
+                    '--source-path', demo, error='Demo 源目录')
+        self.assertEqual(list(demo.iterdir()), [])
+
+    def test_demo_without_spec_has_observation_and_revision_sections(self):
+        demo = self.root / 'source'
+        demo.mkdir()
+        workspace = self.invoke('--source-mode', 'demo', '--source-path', demo)
+        design = (workspace / 'reference/DESIGN.md').read_text()
+        for kind in ('已观察', '候选规范', '建议修订'):
+            self.assertIn(kind, design)
+
+    def test_explicit_demo_cannot_silently_select_another_source(self):
+        for name in ('first', 'second'):
+            (self.root / name).mkdir()
+        workspace = self.invoke('--source-mode','demo','--source-path','first')
+        original = (workspace / 'living-prd.json').read_bytes()
+        self.invoke('--source-mode','demo','--source-path','second',
+                    '--root',workspace,error='来源不一致')
+        self.assertEqual((workspace / 'living-prd.json').read_bytes(),original)
+        self.assertEqual(self.invoke('--source-mode','demo',cwd=workspace),workspace)
+        idea = self.invoke('--name','idea')
+        self.invoke('--source-mode','demo','--source-path','second',
+                    '--root',idea,error='并非 Demo')

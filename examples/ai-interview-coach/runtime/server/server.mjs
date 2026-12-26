@@ -1,3 +1,4 @@
+import { checkReferences } from '../public/trace.mjs';
 import http from 'node:http';
 import { annotationTable } from '../public/export-markdown.mjs';
 import fs from 'node:fs';
@@ -123,6 +124,7 @@ const server = http.createServer(async (req, res) => {
         images.set(filename, dataUrlToBuffer(screenshot.dataUrl));
         const notes = JSON.parse(fs.readFileSync(assertEditable(page.annotationFile, manifest), 'utf8'));
         assertAnnotations(page, notes);
+        checkReferences(prd, notes.annotations);
         lines.push(`### ${page.title}`, '', `![${page.title}](./${filename})`, '');
         if (notes.annotations.length) lines.push(...annotationTable(notes.annotations), '');
       }
