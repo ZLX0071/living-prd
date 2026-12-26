@@ -89,8 +89,9 @@ const server = http.createServer(async (req, res) => {
       const manifest = loadManifest();
       const absolute = assertEditable(payload.path, manifest);
       if (typeof payload.content !== 'string') throw new Error('content must be a string');
-      if (payload.expectedContent !== undefined && payload.expectedContent !== fs.readFileSync(absolute, 'utf8')) {
-        return json(res, 409, { error: '文件已被其他编辑器更新，请先保留草稿并重新加载。' });
+      const currentContent = fs.readFileSync(absolute, 'utf8');
+      if (payload.expectedContent !== undefined && payload.expectedContent !== currentContent) {
+        return json(res, 409, { error: '文件已被其他编辑器更新。', currentContent });
       }
       if (path.extname(absolute) === '.json') {
         const parsed = JSON.parse(payload.content);

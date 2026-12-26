@@ -52,11 +52,18 @@ function anchorOf(annotation) {
   return `${percent(annotation.x)}, ${percent(annotation.y)}`;
 }
 
+function discussion(item) {
+  const actions = {reply:'回复',resolve:'解决',reopen:'重开'};
+  return [inline(item.content), ...(item.feedback || []).map(entry =>
+    escapeHtml(inline([entry.at, entry.author, actions[entry.action], entry.message].join(' · ')))
+  )].join('<br>');
+}
+
 export function annotationTable(items) {
   return [
     '| 编号 | 标题 | 说明 | 锚点 | 状态 |',
     '| --- | --- | --- | --- | --- |',
-    ...items.map(item => `| ${inline(item.number)} | ${inline(item.title)}${item.requirementId ? " · " + inline(item.requirementId) : ""} | ${inline(item.content)} | ${anchorOf(item)} | ${item.status === 'resolved' ? '已解决' : '待处理'} |`)
+    ...items.map(item => `| ${inline(item.number)} | ${inline(item.title)}${item.requirementId ? " · " + inline(item.requirementId) : ""} | ${discussion(item)} | ${anchorOf(item)} | ${item.status === 'resolved' ? '已解决' : '待处理'} |`)
   ];
 }
 

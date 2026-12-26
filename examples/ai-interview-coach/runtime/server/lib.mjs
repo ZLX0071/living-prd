@@ -99,6 +99,18 @@ export function assertAnnotations(page, annotations) {
     if (!annotation || typeof annotation.id !== 'string' || !annotation.id.trim()) throw new Error('Invalid annotation id');
     if (!Number.isSafeInteger(annotation.number) || annotation.number < 1) errors.push(`Invalid annotation number on ${page.id}`);
     if (annotation.status !== undefined && !['active', 'resolved'].includes(annotation.status)) errors.push(`Invalid annotation status on ${page.id}`);
+    if (annotation.feedback !== undefined) {
+      if (!Array.isArray(annotation.feedback)) throw Error('Expected feedback array');
+      let status;
+      for (const entry of annotation.feedback) {
+        if (!['reply','resolve','reopen'].includes(entry?.action) ||
+            ![entry.author,entry.message,entry.at].every(v => typeof v === 'string' && v.trim()) ||
+            !Number.isFinite(Date.parse(entry.at))) throw Error('Invalid feedback on ' + annotation.id);
+        if (status === 'resolved' && entry.action !== 'reopen') errors.push('Reopen feedback first: ' + annotation.id);
+        status = entry.action === 'resolve' ? 'resolved' : 'active';
+      }
+      if (status && status !== annotation.status) errors.push('Feedback status mismatch: ' + annotation.id);
+    }
     if (ids.has(annotation.id)) errors.push(`Duplicate annotation id ${annotation.id}`); ids.add(annotation.id);
     if (numbers.has(annotation.number)) errors.push(`Duplicate annotation number on ${page.id}: ${annotation.number}`); numbers.add(annotation.number);
     if (![annotation.x, annotation.y].every((n) => typeof n === 'number' && n >= 0 && n <= 1)) errors.push(`Annotation ${annotation.id} has invalid coordinates`);
@@ -107,6 +119,10 @@ export function assertAnnotations(page, annotations) {
     if (annotation.anchor !== undefined && ![annotation.anchor?.x, annotation.anchor?.y].every((n) => typeof n === 'number' && n >= 0 && n <= 1)) errors.push(`Annotation ${annotation.id} has invalid anchor`);
   }
   if (errors.length) throw new Error(errors.join('; '));
+}
+
+export function openFeedback(notes) {
+  return notes.filter(note => note.feedback?.length && note.status !== 'resolved');
 }
 
 // A review stamp detects changed inputs. Only a human decision grants approval.
@@ -118,14 +134,20 @@ export function reviewState(manifest, module) {
   if (pages.length) {
     files.push(...[...editablePaths(manifest)].filter(f => f.startsWith('prototypes/shared/')).sort());
   }
+  const pending = pages.flatMap(page => {
+    const notes = JSON.parse(fs.readFileSync(assertEditable(page.annotationFile, manifest), 'utf8'));
+    assertAnnotations(page, notes);
+    return openFeedback(notes.annotations);
+  }).length;
   const { status, reviewedDigest, hidden, ...scope } = module;
   const digest = createHash('sha256').update(JSON.stringify([
     revision?.id, Boolean(revision?.simulated), scope, pages.map(({canvas, ...page}) => page), relations,
     files.map(f => [f, fs.readFileSync(assertEditable(f, manifest), 'utf8')])
   ])).digest('hex');
   const affected = revision?.affected.includes(module.id);
-  const current = status === 'approved' && (!affected || digest === reviewedDigest);
-  const label = revision ? `版本 ${revision.id} · ${revision.simulated ? '模拟评审 · ' : ''}${current ? (affected ? '本版已确认' : '沿用原确认') : '待复核'}` : '';
+  const current = !pending && status === 'approved' && (!affected || digest === reviewedDigest);
+  const version = revision ? `版本 ${revision.id} · ${revision.simulated ? '模拟评审 · ' : ''}${current ? (affected ? '本版已确认' : '沿用原确认') : '待复核'}` : '';
+  const label = [version, pending ? pending + ' 条反馈待处理' : ''].filter(Boolean).join(' · ');
   const token = createHash('sha256').update(JSON.stringify([manifest, digest])).digest('hex');
   return { digest, current, label, token };
 }

@@ -48,6 +48,18 @@ async function run() {
       await page.click('#edit-button');
       await page.waitForSelector('#editor-content:enabled');
       await page.fill('#editor-content',await page.inputValue('#editor-content') + '\n\n' + '### ' + rule + ' ' + marker);
+      const docFile = path.join(cwd,'reference/components-and-states.md');
+      const draft = await page.inputValue('#editor-content');
+      for (const addition of ['Agent 修改','再次改动']) {
+        fs.appendFileSync(docFile,'\n'+addition);
+        await page.click('#save-editor');
+        await page.waitForSelector('#conflict');
+        assert.equal(await page.inputValue('#disk-content'),fs.readFileSync(docFile,'utf8'));
+        assert.equal(await page.inputValue('#editor-content'),draft);
+        assert.ok(await page.isDisabled('#save-editor'));
+        await page.click('#merge-base');
+      }
+      await page.fill('#editor-content',draft+'\nAgent 修改\n再次改动');
       await page.click('#save-editor');
       await page.getByText('已保存',{exact:true}).waitFor();
       await page.keyboard.press('Escape');
@@ -85,6 +97,43 @@ async function run() {
       await page.click('#annotation-visibility-button');
       await page.locator('.bubble[title="'+marker+'"]').click();
       await page.locator('#annotation-list').getByText(marker,{exact:false}).first().waitFor();
+      const respond = async (action,message) => {
+        await page.locator('.feedback-button').last().click();
+        await page.fill('#feedback-author','测试');
+        await page.selectOption('#feedback-action',action);
+        await page.fill('#feedback-message',message);
+        await page.click('#feedback-save');
+        await page.waitForSelector('#feedback-dialog',{state:'hidden'});
+      };
+      // A reviewer tries to close an outdated copy while another session replies.
+      await page.locator('.feedback-button').last().click();
+      await page.fill('#feedback-author','旧会话');
+      await page.selectOption('#feedback-action','resolve');
+      await page.fill('#feedback-message','过期结论');
+      const newer = JSON.parse(read(file));
+      newer.annotations.at(-1).feedback = [{author:'测试',message:'请核对 | 异常',action:'reply',at:new Date().toISOString()}];
+      fs.writeFileSync(path.join(cwd,file),JSON.stringify(newer));
+      await page.click('#feedback-save');
+      await page.locator('#feedback-status').filter({hasText:'原标注已变化'}).waitFor();
+      assert.equal(await page.inputValue('#feedback-message'),'过期结论');
+      assert.equal(await page.isDisabled('#feedback-save'),true);
+      assert.equal(read(file),JSON.stringify(newer));
+      await page.click('#feedback-cancel');
+      await page.locator('#review-state').filter({hasText:'反馈待处理'}).waitFor();
+      await page.reload();
+      await open();
+      await page.click('[data-inspector=annotations]');
+      await page.locator('.annotation-item').last().locator('.discussion').filter({hasText:'请核对'}).waitFor();
+      await respond('resolve','首次处理');
+      await respond('reopen','复查失败');
+      await respond('resolve','最终确认');
+      const finalNote = JSON.parse(read(file)).annotations.at(-1);
+      assert.equal(finalNote.id,notes.at(-1).id);
+      assert.equal(finalNote.status,'resolved');
+      assert.equal(finalNote.feedback.length,4);
+      const prototype = path.join(cwd,manifest.pages.find(p=>p.id==='components').file);
+      fs.appendFileSync(prototype,'<p>会话更新'+width+'</p>');
+      await page.frameLocator('#prototype-stage iframe').getByText('会话更新'+width).waitFor();
       await page.click('#export-button');
       // An Agent edits the file between the two export snapshots.
       const docPath = path.join(cwd,manifest.modules.find(m=>m.id==='foundation').prd);
@@ -106,6 +155,8 @@ async function run() {
       for (const source of [read(path.join(folder,markdown)),fs.readFileSync(await download.path(),'utf8')]) {
         assert.match(source,/版本 v2 · 待复核/);
         assert.ok(source.includes(marker));
+        assert.match(source,/首次处理.*复查失败.*最终确认.*已解决/);
+        assert.ok(source.includes('请核对 \\| 异常'));
         assert.ok(source.includes('测试 \\| 说明 下一行'));
       }
       for (const id of ['components','states']) {

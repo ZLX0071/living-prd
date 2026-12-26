@@ -67,7 +67,9 @@ test('local API validates before saving, isolates exports and rejects linked fol
   const original = fs.readFileSync(path.join(cwd, file), 'utf8');
   assert.equal((await put(file, { pageId: 'components', annotations: [{ id: 'a', number: 0, x: 0, y: 0 }] })).status, 400);
   assert.equal(fs.readFileSync(path.join(cwd, file), 'utf8'), original);
-  assert.equal((await put(file, JSON.parse(original), 'outdated')).status, 409);
+  const stale = await put(file, JSON.parse(original), 'outdated');
+  assert.equal(stale.status,409);
+  assert.equal((await stale.json()).currentContent,original);
   assert.equal((await put(file, JSON.parse(original), original)).status, 200);
   assert.equal((await put('living-prd.json', {})).status, 400);
   assert.equal((await fetch(base + '/content/package.json')).status, 400);
@@ -174,4 +176,29 @@ test('new iteration needs fresh confirmation for every affected module and chang
   delete m.product.revision.simulated;
   m.product.revision.id='v3';
   assert.match(check('--delivery').stderr,/本版待复核 foundation/);
+});
+
+test('feedback needs an explicit resolution, reopening blocks G5', t => {
+  const cwd = fixture(t);
+  const file = path.join(cwd,'annotations/components.json');
+  const data = JSON.parse(fs.readFileSync(file));
+  const note = {id:'discussion',number:999,x:.2,y:.3,title:'test',status:'active',feedback:[]};
+  data.annotations.push(note);
+  const check = (...args) => {
+    fs.writeFileSync(file,JSON.stringify(data));
+    return spawnSync(process.execPath,['runtime/server/validate.mjs',...args],{cwd,encoding:'utf8'});
+  };
+  const entry = {author:'评审',message:'复测',action:'reply',at:'2026-12-26T08:00:00Z'};
+  note.feedback.push(entry);
+  assert.equal(check().status,0);
+  assert.match(check('--delivery').stderr,/反馈未关闭 components \/ discussion/);
+  note.status='resolved';
+  assert.match(check().stderr,/status mismatch/);
+  note.feedback.push({...entry,action:'resolve'});
+  assert.equal(check('--delivery').status,0);
+  note.status='active';
+  note.feedback.push({...entry,action:'reopen'});
+  assert.match(check('--delivery').stderr,/反馈未关闭/);
+  note.feedback.push({...entry,message:' '});
+  assert.match(check().stderr,/Invalid feedback/);
 });

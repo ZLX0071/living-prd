@@ -193,3 +193,9 @@
 ### 可选的版本复核
 
 按[版本迭代流程](authoring-workflow.md#版本迭代)使用 product.revision（id、affected、可选 simulated）与 modules[].reviewedDigest。未登记版本时沿用原校验。已登记时，受影响项须同时具备本版内容摘要和 approved 才能通过交付检查。导出前 GET `/api/export-review?id=<模块ID>` 获取 token，POST `/api/export` 同时提交 token；内容变化返回 409。旧版未登记版本的直接调用仍兼容。token 用于校验文件一致性，不承担身份验证。
+
+### 评审记录与冲突
+
+标注可选 feedback 数组，按时间顺序追加，例如 `{"action":"reply","author":"产品","message":"重试后请核对编号","at":"2026-12-26T08:00:00Z"}`。reply、reopen 对应 active，resolve 对应 resolved，已解决后再次讨论先重开。保留原标注 ID、序号、坐标、功能引用及历史。只有带讨论且未解决的标注阻断 G5，旧说明标注仍可使用。导出保留历史，已解决的气泡隐藏。
+
+PUT /api/file 提供 expectedContent 时，磁盘不同返回 409 和 currentContent，客户端必须核对后再保存。兼容旧调用时省略该字段不提供冲突检测。浏览器草稿只在当前页面保留，关闭或刷新前将未合并的内容另存。此机制用于可信本地文件协作，不能锁定绕过服务的文件系统写入，署名也不提供身份认证。

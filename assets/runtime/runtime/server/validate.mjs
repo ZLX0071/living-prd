@@ -2,7 +2,7 @@ import { checkDemo, selectedFiles } from './demo.mjs';
 import { checkReferences } from '../public/trace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { reviewState, assertAnnotations, loadManifest, safeRelative, workspace } from './lib.mjs';
+import { openFeedback, reviewState, assertAnnotations, loadManifest, safeRelative, workspace } from './lib.mjs';
 
 const errors = [];
 let manifest;
@@ -153,6 +153,9 @@ for (const page of manifest.pages || []) {
   try {
     const annotations = JSON.parse(fs.readFileSync(safeRelative(page.annotationFile).absolute, 'utf8'));
     assertAnnotations(page, annotations);
+    if (process.argv.includes('--delivery')) {
+      for (const note of openFeedback(annotations.annotations)) errors.push('G5: 反馈未关闭 ' + page.id + ' / ' + note.id);
+    }
     const owner = manifest.modules.find(m => m.id === page.moduleId);
     checkReferences(fs.readFileSync(safeRelative(owner.prd).absolute, 'utf8'), annotations.annotations);
   } catch (error) { errors.push(`Invalid annotations for ${page.id}: ${error.message}`); }

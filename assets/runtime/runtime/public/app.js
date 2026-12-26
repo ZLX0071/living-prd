@@ -12,7 +12,7 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 async function api(url, options) {
   const response = await fetch(url, options);
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error || `HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(value.error || `HTTP ${response.status}`), { currentContent:value.currentContent });
   return value;
 }
 
@@ -26,6 +26,7 @@ async function saveFile(path, content, expectedContent) {
   await api('/api/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, content, expectedContent }) });
   state.snapshots.set(path, content);
   setStatus(`已保存 ${path}`);
+  refreshReview();
 }
 
 function setStatus(message) { $('#save-state').textContent = message; }
@@ -117,6 +118,8 @@ async function toggleProcessModules() {
 async function selectModule(id) {
   state.module = state.manifest.modules.find((item) => item.id === id);
   if (!state.module) return;
+  $('#review-state').textContent = '';
+  refreshReview();
   $$('.nav-item').forEach((item) => item.classList.toggle('active', item.dataset.module === id));
   try { await renderDocument(); }
   catch (error) {
@@ -188,6 +191,9 @@ async function selectPage(id) {
     state.annotationBase = null;
     toast('标注加载失败，请编辑源文件修复：' + error.message);
   }
+  if (state.page?.id !== id) return;
+  try { await getFile(state.page.file); }
+  catch (error) { toast('原型读取失败：' + error.message); }
   if (state.page?.id === id && state.view === 'prototype') renderPrototype();
 }
 
@@ -325,6 +331,11 @@ function openNoteDialog(x, y) {
       toast('标注已保存');
     } catch (error) {
       status.textContent = '标注未保存：' + error.message;
+      if (typeof error.currentContent === 'string' && page === state.page) {
+        await loadAnnotations(error.currentContent);
+        renderBubbles();
+        status.textContent += ' 已载入其他标注，请核对后再次保存。';
+      }
     } finally {
       for (const field of form.elements) field.disabled = false;
     }
@@ -355,18 +366,20 @@ function annotationPosition(item) {
 
 async function persistAnnotations(draft) {
   const page = state.page;
-  const data = JSON.parse(state.annotationBase);
-  checkReferences(state.currentMarkdown, [draft]);
+  const base = state.annotationBase;
+  const data = JSON.parse(base);
+  const doc = await api('/api/file?path=' + encodeURIComponent(state.module.prd));
+  checkReferences(doc.content, [draft]);
   data.annotations.push(draft);
   const content = JSON.stringify(data, null, 2) + '\n';
-  await saveFile(page.annotationFile, content, state.annotationBase);
+  await saveFile(page.annotationFile, content, base);
   if (state.page !== page) return;
   await loadAnnotations(content);
   renderBubbles();
 }
 
 function annotationHint(item) {
-  if (item.status === 'resolved') return '<small>已解决</small>';
+  if (item.status === 'resolved') return '<small>已解决' + (item.requirementId ? ' · ' + escapeHtml(item.requirementId) : '') + '</small>';
   const hints = [];
   if (item.requirementId) {
     try { checkReferences(state.currentMarkdown, [item]); hints.push(item.requirementId); }
@@ -379,8 +392,72 @@ function annotationHint(item) {
 
 function renderAnnotationList() {
   const root = $('#annotation-list');
-  root.innerHTML = '<h2>页面标注</h2>' + (state.annotations.length ? state.annotations.map((item) => `<div class="annotation-item ${state.selectedAnnotation === item.id ? 'selected' : ''}" data-annotation="${escapeHtml(item.id)}"><strong><span class="annotation-number">${item.number}</span>${escapeHtml(item.title)}</strong>${annotationHint(item)}<p>${escapeHtml(item.content)}</p></div>`).join('') : '<div class="empty">点击“添加标注”，再在原型的准确位置落点。</div>');
-  root.querySelectorAll('[data-annotation]').forEach((item) => item.addEventListener('click', () => focusAnnotation(item.dataset.annotation)));
+  root.innerHTML = '<h2>页面标注</h2>' + (state.annotations.length ? state.annotations.map((item) => `<div class="annotation-item ${state.selectedAnnotation === item.id ? 'selected' : ''}" data-annotation="${escapeHtml(item.id)}"><strong><span class="annotation-number">${item.number}</span>${escapeHtml(item.title)}</strong>${annotationHint(item)}<p>${escapeHtml(item.content)}</p>${feedbackHistory(item)}<button class="button feedback-button">处理反馈</button></div>`).join('') : '<div class="empty">点击“添加标注”，再在原型的准确位置落点。</div>');
+  root.querySelectorAll('[data-annotation]').forEach(item => item.onclick = event => {
+    if (event.target.closest('.feedback-button')) return openFeedback(item.dataset.annotation);
+    focusAnnotation(item.dataset.annotation);
+  });
+}
+
+const feedbackActions = {reply:'回复',resolve:'解决',reopen:'重开'};
+
+function feedbackHistory(item) {
+  return (item.feedback || []).map(entry => `<div class="discussion"><small>${escapeHtml(entry.author)} · ${feedbackActions[entry.action]} · ${escapeHtml(new Date(entry.at).toLocaleString('zh-CN'))}</small><p>${escapeHtml(entry.message)}</p></div>`).join('');
+}
+
+function openFeedback(id) {
+  const page = state.page;
+  const dialog = $('#feedback-dialog'), form = $('#feedback-form');
+  const action = $('#feedback-action'), message = $('#feedback-message'), status = $('#feedback-status');
+  const save = $('#feedback-save');
+  let base = state.annotationBase;
+  let changed = false;
+  const original = state.annotations.find(note => note.id === id);
+  save.disabled = false;
+  const actions = original.status === 'resolved' ? ['reopen'] : ['reply','resolve'];
+  action.replaceChildren(...actions.map(value => new Option(feedbackActions[value],value)));
+  $('#feedback-heading').textContent = '#' + original.number + ' ' + original.title;
+  message.value = status.textContent = '';
+  $('#feedback-author').value = '';
+  dialog.oncancel = event => { if ((save.disabled && !changed) || (message.value.trim() && !confirm('放弃未提交的反馈？'))) event.preventDefault(); };
+  $('#feedback-cancel').onclick = () => dialog.close();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled || page !== state.page) return;
+    const entry = { action:action.value, message:message.value.trim(), author:$('#feedback-author').value.trim(), at:new Date().toISOString() };
+    if (!entry.message || !entry.author) { status.textContent = '请填写署名和处理依据'; return; }
+    const data = JSON.parse(base);
+    const item = data.annotations.find(note => note.id === id);
+    (item.feedback ??= []).push(entry);
+    item.status = action.value === 'resolve' ? 'resolved' : 'active';
+    for (const field of form.elements) field.disabled = true;
+    try {
+      const doc = await api('/api/file?path=' + encodeURIComponent(state.module.prd));
+      checkReferences(doc.content, [item]);
+      const content = JSON.stringify(data,null,2) + '\n';
+      await saveFile(page.annotationFile,content,base);
+      await loadAnnotations(content);
+      renderBubbles();
+      dialog.close();
+      toast('已记录反馈');
+    } catch (error) {
+      status.textContent = error.message;
+      if (typeof error.currentContent === 'string') {
+        const latest = JSON.parse(error.currentContent).annotations.find(note => note.id === id);
+        if (JSON.stringify(latest) === JSON.stringify(original)) {
+          base = error.currentContent;
+          status.textContent += ' 目标标注未变，可再次提交。';
+        } else {
+          changed = true;
+          status.textContent += ' 原标注已变化，请复制意见并关闭后重新核对。';
+        }
+      }
+    } finally {
+      for (const field of form.elements) field.disabled = false;
+      save.disabled = changed;
+    }
+  };
+  dialog.showModal();
 }
 
 function focusAnnotation(id) {
@@ -635,10 +712,11 @@ async function loadEditorFile() {
   const select = $('#editor-file');
   if (!discardDraft()) { select.value = state.editorPath; return; }
   const path = select.value;
+  $('#conflict').hidden = true;
   select.disabled = $('#save-editor').disabled = $('#editor-content').disabled = true;
   $('#editor-status').textContent = '正在读取…';
   try {
-    const content = await getFile(path);
+    const { content } = await api('/api/file?path=' + encodeURIComponent(path));
     state.editorPath = path;
     state.editorBase = content;
     $('#editor-content').value = content;
@@ -665,9 +743,31 @@ async function saveEditor() {
     if (path === state.page?.annotationFile) { await loadAnnotations(content); renderBubbles(); }
     if (path === state.page?.file) { state.frame = null; renderPrototype(); }
   } catch (error) {
-    $('#editor-status').textContent = error.message;
+    if (typeof error.currentContent === 'string') {
+      state.diskBase = error.currentContent;
+      $('#disk-content').value = state.diskBase;
+      $('#conflict').hidden = false;
+      $('#editor-status').textContent = '保存冲突，草稿已保留';
+      state.editorDirty = true;
+    } else $('#editor-status').textContent = error.message;
   } finally {
     $('#editor-file').disabled = $('#save-editor').disabled = $('#editor-content').disabled = false;
+    $('#save-editor').disabled = !$('#conflict').hidden;
+  }
+}
+
+let reviewRequest = 0;
+async function refreshReview() {
+  const request = ++reviewRequest;
+  const target = $('#review-state');
+  if (!state.module || state.module.kind === 'process') return;
+  try {
+    const review = await exportReview();
+    if (request !== reviewRequest) return;
+    target.textContent = review.label;
+    target.dataset.current = String(review.current);
+  } catch {
+    if (request === reviewRequest) target.textContent = '审核状态待同步';
   }
 }
 
@@ -815,11 +915,15 @@ function loadFrameHtml2Canvas(frameWindow, frameDocument) {
 async function refreshExternalChanges() {
   if (!state.module || state.editorDirty || document.querySelector('dialog[open]')) return;
   try {
+    const currentModule = state.module, currentPage = state.page;
+    const paused = () => currentModule !== state.module || currentPage !== state.page || document.querySelector('dialog[open]');
     const manifest = await api('/api/manifest');
+    if (paused()) return;
     if (JSON.stringify(manifest) !== JSON.stringify(state.manifest)) { const moduleId = state.module.id; state.manifest = manifest; state.canvasPositions = new Map(); renderNav(); const current = manifest.modules.find((module) => module.id === moduleId && !module.hidden); await selectModule(current?.id || firstVisibleModule()?.id); toast('已加载 Agent 更新的项目结构'); return; }
     const watched = [state.module.prd, state.page?.file, state.page?.annotationFile].filter(Boolean);
     for (const path of watched) {
       const result = await api(`/api/file?path=${encodeURIComponent(path)}`);
+      if (paused()) return;
       if (state.snapshots.has(path) && state.snapshots.get(path) !== result.content) {
         state.snapshots.set(path, result.content);
         if (path === state.module.prd) await renderDocument(result.content);
@@ -828,6 +932,7 @@ async function refreshExternalChanges() {
         setStatus('已加载 Agent 更新');
       }
     }
+    refreshReview();
   } catch (error) { setStatus(`同步失败：${error.message}`); }
 }
 
@@ -837,6 +942,13 @@ function closeMenu() {
 }
 
 function bind() {
+  $('#merge-base').onclick = () => {
+    state.editorBase = state.diskBase;
+    $('#conflict').hidden = true;
+    $('#save-editor').disabled = false;
+    $('#editor-status').textContent = '已更新比较基准，尚未保存';
+    $('#editor-content').focus();
+  };
   $('#menu').onclick = () => {
     if ($('#nav').classList.contains('open')) return closeMenu();
     $('#nav').classList.add('open');
@@ -875,7 +987,7 @@ function bind() {
   $('#editor').addEventListener('cancel', guardClose);
   $('#editor form').addEventListener('submit', guardClose);
   window.addEventListener('beforeunload', event => {
-    if (state.editorDirty) { event.preventDefault(); event.returnValue = true; }
+    if (state.editorDirty || ($('#feedback-dialog').open && $('#feedback-message').value) || ($('#note-dialog').open && ($('#note-title').value || $('#note-body').value))) { event.preventDefault(); event.returnValue = true; }
   });
   $('#editor-content').addEventListener('input', () => {
     state.editorDirty = true;
