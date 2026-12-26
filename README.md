@@ -40,7 +40,7 @@ Living PRD 是一个遵循 [Agent Skills](https://agentskills.io/) 规范的 Ski
 - **全局画布**：基于页面关系自动分层布局，支持拖拽微调
 - **气泡标注**：优先使用稳定 CSS 选择器锚定，支持坐标回退
 - **分组目录**：正式 PRD / 产品研究与参考 / 作业过程三组分明
-- **导出能力**：PRD Markdown + 原型截图资料包；另可一键复制 / 下载**飞书、Notion 友好 Markdown**（Mermaid 折叠为节点说明、标注转为表格）
+- **导出能力**：文档 + 原型截图 + 页面标注资料包；另可一键复制 / 下载**飞书、Notion 友好 Markdown**（Mermaid 折叠为节点说明、标注转为表格）
 
 ### 🔍 两种入口
 
@@ -79,18 +79,20 @@ npm run dev
 
 演示使用预设题目、固定报告和本地计时。岗位描述与作答留在当前页面，刷新后重置。编辑器和画布会写入工作区文件，试改前可复制示例目录。完整测试方法见 [REVIEW.md](REVIEW.md)。
 
-### 安装
+### 安装 Skill
+
+需要 Python 3.10+、Node.js 22 或 24 和 npm。在准备使用 Skill 的项目根目录运行以下命令，按提示选择 Agent 和安装范围。
 
 ```bash
 npx skills add ZLX0071/living-prd
 ```
 
-安装后，Skill 会被放置到当前项目的 skills 目录（或你使用的 Agent 对应的 skills 目录），并自动被 Agent 识别。全局安装追加 `-g`。
+以 Codex 为例，选择项目级安装后确认存在 `.agents/skills/living-prd/SKILL.md`、`scripts/` 和 `assets/runtime/`。在该项目里新开会话使用 Skill。全局安装可追加 `-g`，脚本路径以安装器输出为准。
 
-也可以手动克隆：
+如需试用尚未发布的本地版本，在**另一个空目录**运行以下命令，将路径替换为包含 SKILL.md 的仓库根目录。仅克隆仓库不会注册 Skill。
 
 ```bash
-git clone https://github.com/ZLX0071/living-prd.git
+npx skills add "/path/to/living-prd" -a codex --copy
 ```
 
 ### 对 AI Agent 说
@@ -105,16 +107,21 @@ git clone https://github.com/ZLX0071/living-prd.git
 
 ### 工作区初始化与底座
 
-Agent 会运行初始化脚本创建工作区，然后启动本地底座：
+可以让 Agent 按上面的提示开始。若想先手动试用，在项目级安装的 Codex 项目根目录执行以下命令。初始化脚本输出实际目录，重跑只补缺失文件。
 
 ```bash
-python3 <skill-root>/scripts/init_living_prd.py --name "产品名" --type "Web"
-
-cd <workspace>
+python3 .agents/skills/living-prd/scripts/init_living_prd.py --name "试用笔记" --type Web
+cd 试用笔记-workspace
 npm install
-npm run dev      # 启动本地底座
-npm run validate # 验证 manifest、文件引用和标注坐标
+npm run validate
+npm run dev
 ```
+
+打开终端显示的地址。服务默认使用 http://127.0.0.1:4173/ ，需保持终端运行。若端口已占用，在 macOS 或 Linux 上可用 `PORT=4174 npm run dev`。结束时按 Ctrl+C。
+
+1. **编辑文档**。初始工作区包含四个基础 PRD 模板。点击「编辑源文件」，修改正文并保存，关闭编辑器检查预览。
+2. **练习标注**。基础 PRD 尚未绑定原型，点击「试用组件原型」会切换到 R2「组件与状态」。点击「添加标注」，在原型上选点，填写标题和说明后保存。刷新后再次打开该页，点击「显示标注」核对气泡。
+3. **导出当前模块**。资料包写入工作区 `exports/` 下的独立目录，Markdown 在每张截图下列出对应标注。选择下载则由浏览器保存单个 Markdown 文件，包含标注表，不含截图。要导出第一步的正文，请先切回对应模块。没有原型的模块只导出文档。
 
 ## 示例截图
 

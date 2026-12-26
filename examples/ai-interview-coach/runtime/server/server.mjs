@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { annotationTable } from '../public/export-markdown.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertAnnotations, assertManifest, assertEditable, loadManifest, runtimeDir, safeRelative, workspace } from './lib.mjs';
@@ -106,19 +107,24 @@ const server = http.createServer(async (req, res) => {
       const manifest = loadManifest();
       const module = manifest.modules.find((item) => item.id === payload.moduleId);
       if (!module) throw new Error('Unknown module');
+      if (module.kind === 'process') throw new Error('过程产物不可导出');
       const stamp = new Date().toISOString().replaceAll(':', '-').replace(/\.\d{3}Z$/, 'Z');
       const expected = new Set(module.pages);
       const screenshots = payload.screenshots ?? [];
       if (!Array.isArray(screenshots) || screenshots.length !== expected.size) throw new Error(`Expected ${expected.size} screenshots`);
       const images = new Map();
       const prd = fs.readFileSync(assertEditable(module.prd, manifest), 'utf8');
-      const lines = [prd.trimEnd(), '', '## 原型截图', ''];
+      const lines = [prd.trimEnd(), ''];
+      if (expected.size) lines.push('## 原型截图与标注', '');
       for (const screenshot of screenshots) {
         const page = manifest.pages.find((item) => item.id === screenshot.pageId && item.moduleId === module.id);
         if (!page || !expected.delete(page.id)) throw new Error(`Unknown or duplicate page ${screenshot.pageId}`);
         const filename = `${page.id}.png`;
         images.set(filename, dataUrlToBuffer(screenshot.dataUrl));
+        const notes = JSON.parse(fs.readFileSync(assertEditable(page.annotationFile, manifest), 'utf8'));
+        assertAnnotations(page, notes);
         lines.push(`### ${page.title}`, '', `![${page.title}](./${filename})`, '');
+        if (notes.annotations.length) lines.push(...annotationTable(notes.annotations), '');
       }
       const exportsDir = safeRelative('exports').absolute;
       fs.mkdirSync(exportsDir, { recursive: true });
@@ -140,6 +146,11 @@ const server = http.createServer(async (req, res) => {
     }
     const vendor = vendorFile(url.pathname);
     if (req.method === 'GET' && vendor) return serveFile(res, vendor);
+    if (['/', '/index.html'].includes(url.pathname)) {
+      const missing = ['/vendor/marked.js', '/vendor/mermaid.js', '/vendor/html2canvas.umd.js']
+        .some(route => !fs.existsSync(vendorFile(route)));
+      if (missing) return send(res, 503, '工作区依赖不完整。请在包含 living-prd.json 的目录运行 npm install，完成后刷新此页。', 'text/plain; charset=utf-8');
+    }
     const requested = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     const absolute = path.resolve(publicDir, requested);
     if (!absolute.startsWith(publicDir + path.sep) && absolute !== path.join(publicDir, 'index.html')) return send(res, 403, 'Forbidden', 'text/plain');

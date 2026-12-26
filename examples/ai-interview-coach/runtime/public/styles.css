@@ -150,3 +150,14 @@ select { height:34px; max-width:300px; padding:0 28px 0 10px; border:1px solid v
   .toast { left:16px; right:16px; }
 }
 .canvas-card header { touch-action:none; }
+
+#note-dialog { width:min(440px,92vw); padding:0; border:1px solid #ccc; border-radius:6px; color:var(--ink); }
+#note-dialog::backdrop { background:rgba(23,23,23,.3); }
+#note-form { display:grid; gap:16px; padding:22px; }
+#note-form label { display:grid; gap:7px; color:var(--secondary); font-size:14px; }
+#note-form input,#note-form textarea { width:100%; min-width:0; border:1px solid #ccc; border-radius:5px; padding:10px; font-size:16px; resize:vertical; }
+#note-form .actions { justify-content:flex-end; padding:0; }
+#note-status { color:var(--danger); font-size:13px; overflow-wrap:anywhere; }
+#note-status:empty { display:none; }
+.annotation-item p { white-space:pre-wrap; overflow-wrap:anywhere; }
+#export-status { overflow-wrap:anywhere; }

@@ -367,9 +367,19 @@ def initialize(args: argparse.Namespace) -> None:
             continue
         if item.is_file():
             files[relative] = item.read_bytes()
-    for required_file in ("package.json", "runtime/server/server.mjs", "runtime/public/index.html"):
+    for required_file in (
+        "package.json", "runtime/server/server.mjs", "runtime/server/lib.mjs",
+        "runtime/server/validate.mjs", "runtime/public/index.html", "runtime/public/app.js",
+        "runtime/public/export-markdown.mjs", "runtime/public/styles.css",
+        "prototypes/shared/components.js", "prototypes/shared/tokens.css",
+        "prototypes/pages/components.html", "prototypes/pages/states.html",
+        "annotations/components.json", "annotations/states.json",
+        "reference/components-and-states.md", "prd/00-plan.md",
+        "prd/01-product-definition.md", "prd/02-users-and-needs.md",
+        "prd/03-user-stories-and-journey.md", "prd/04-metrics-and-north-star.md",
+    ):
         if Path(required_file) not in files:
-            raise ValueError(f"运行时模板缺失 {required_file}")
+            raise ValueError(f"运行时模板缺失 {required_file}，请重新安装完整的 living-prd Skill")
 
     for filename, content in shaping_templates(args.name, args.type).items():
         files[Path("shaping") / filename] = content.encode()

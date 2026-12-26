@@ -1,6 +1,7 @@
 """Exercise the real CLI without modifying an existing workspace."""
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -98,3 +99,23 @@ class WorkspaceTests(unittest.TestCase):
         link.symlink_to(target, target_is_directory=True)
         self.invoke("--root", link, error="符号链接")
         self.assertEqual(list(target.iterdir()), [])
+
+    def test_generated_plan_matches_formal_modules(self):
+        workspace = self.invoke("--name", "新项目")
+        manifest = json.loads((workspace / "living-prd.json").read_text())
+        plan = (workspace / "prd/00-plan.md").read_text()
+        for module in manifest["modules"]:
+            if module["kind"] == "prd":
+                self.assertIn(f"| {module['id']} | {module['title']} |", plan)
+
+    def test_incomplete_install_fails_before_creating_workspace(self):
+        skill = self.root / "installed"
+        shutil.copytree(SCRIPT.parents[1] / "assets", skill / "assets")
+        (skill / "scripts").mkdir()
+        script = shutil.copy2(SCRIPT, skill / "scripts")
+        (skill / "assets/runtime/runtime/public/export-markdown.mjs").unlink()
+        result = subprocess.run([sys.executable, script, "--name", "test"], cwd=self.root,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("export-markdown.mjs", result.stderr)
+        self.assertFalse((self.root / "test-workspace").exists())

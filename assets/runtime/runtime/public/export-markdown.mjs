@@ -47,9 +47,17 @@ function transformPrd(prd) {
 }
 
 function anchorOf(annotation) {
-  if (annotation.target) return `\`${annotation.target}\``;
+  if (annotation.target) return `\`${inline(annotation.target)}\``;
   const percent = (value) => `${Math.round(Number(value || 0) * 100)}%`;
   return `${percent(annotation.x)}, ${percent(annotation.y)}`;
+}
+
+export function annotationTable(items) {
+  return [
+    '| 编号 | 标题 | 说明 | 锚点 | 状态 |',
+    '| --- | --- | --- | --- | --- |',
+    ...items.map(item => `| ${inline(item.number)} | ${inline(item.title)} | ${inline(item.content)} | ${anchorOf(item)} | ${item.status === 'resolved' ? '已解决' : '待处理'} |`)
+  ];
 }
 
 export function buildFeishuNotionMarkdown({ product = {}, module, prd = '', pages = [], annotationsByPage = {}, exportedAt = new Date() } = {}) {
@@ -59,7 +67,7 @@ export function buildFeishuNotionMarkdown({ product = {}, module, prd = '', page
   lines.push(`# ${module.title}`);
   lines.push('');
   lines.push(`> 导出自 Living PRD 工作区「${product.name || '未命名产品'}」· ${module.title} · ${date.toISOString().slice(0, 10)}`);
-  lines.push('> 已为飞书 / Notion 适配：Mermaid 流程图折叠为节点说明，页面标注转为表格。可交互原型与截图请使用底座的资料包导出。');
+  lines.push('> 已为飞书 / Notion 适配：Mermaid 流程图折叠为节点说明，页面标注转为表格。截图请使用资料包导出，交互原型请在工作区查看。');
   lines.push('');
   lines.push(transformPrd(prd).trimEnd());
   lines.push('');
@@ -73,11 +81,7 @@ export function buildFeishuNotionMarkdown({ product = {}, module, prd = '', page
       lines.push('');
       lines.push(`### ${page.title}`);
       lines.push('');
-      lines.push('| 编号 | 标题 | 说明 | 锚点 |');
-      lines.push('| --- | --- | --- | --- |');
-      for (const item of annotationsByPage[page.id]) {
-        lines.push(`| ${inline(item.number)} | ${inline(item.title)} | ${inline(item.content)} | ${anchorOf(item)} |`);
-      }
+      lines.push(...annotationTable(annotationsByPage[page.id]));
     }
   }
   if (pages.length) {

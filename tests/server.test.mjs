@@ -48,6 +48,9 @@ test('local API validates before saving, isolates exports and rejects linked fol
   });
   const [log] = await once(server.stdout, 'data', { signal: AbortSignal.timeout(5000) });
   const base = log.toString().trim().split(' ').at(-1);
+  const startup = await fetch(base + '/');
+  assert.equal(startup.status,503);
+  assert.match(await startup.text(),/npm install/);
   const origin = new URL(base).origin;
   const read = headers => fetch(base + '/api/manifest', { headers });
   assert.equal((await read({ origin })).status, 200);
@@ -88,6 +91,18 @@ test('local API validates before saving, isolates exports and rejects linked fol
     assert.deepEqual(fs.readdirSync(path.join(cwd, folder)).sort(), ['components.png', 'foundation.md', 'states.png']);
   }
   assert.equal(folders.size, 2);
+  const exportText = moduleId => fetch(base + '/api/export', {
+    method:'POST', body:JSON.stringify({moduleId,screenshots:[]})
+  });
+  assert.equal((await exportText('plan')).status,400);
+  const response = await exportText('product-definition');
+  assert.equal(response.status,200);
+  const {folder,markdown} = await response.json();
+  assert.equal(fs.readFileSync(path.join(cwd,folder,markdown),'utf8').trim(),
+    fs.readFileSync(path.join(cwd,'prd/01-product-definition.md'),'utf8').trim());
+  fs.writeFileSync(path.join(cwd,file),'{"pageId":"wrong","annotations":[]}');
+  assert.equal((await send([first,second])).status,400);
+  assert.equal(fs.readdirSync(path.join(cwd,'exports')).length,3);
 });
 
 test('generated and example workspace clients stay identical', () => {

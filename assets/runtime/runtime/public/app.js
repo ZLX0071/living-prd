@@ -128,7 +128,15 @@ async function selectModule(id) {
   $('#compare-button').disabled = !firstPage;
   $('#compare-button').textContent = firstPage ? '对照原型' : '暂无原型';
   const kind = moduleKind(state.module);
-  $('#document-context').textContent = kind === 'prd' ? '正式 PRD：先连续阅读，需要核对交互时进入同页对照。' : kind === 'process' ? '作业过程：用于计划与审核，最终交付时可隐藏。' : '产品研究与参考：保留推导依据和设计基线，不计入正式 PRD。';
+  const example = visibleModules().find(module => module.id === 'foundation' && module.pages.length);
+  const canTry = !firstPage && kind === 'prd' && example;
+  $('#open-example').hidden = !canTry;
+  $('#compare-button').hidden = Boolean(canTry);
+  $('#document-context').textContent = kind === 'process' ? '作业过程用于计划与审核，最终交付时可隐藏。'
+    : kind !== 'prd' ? '产品研究与参考资料，不计入正式 PRD。'
+    : firstPage ? '可对照当前模块的原型，点击页面上的位置添加标注。'
+    : canTry ? '本模块暂无原型。可先编辑源文件，或打开「组件与状态」练习标注。'
+    : '本模块暂无原型。可编辑源文件或导出文档。';
   $('#export-button').disabled = kind === 'process';
   $('#export-button').textContent = kind === 'prd' ? '导出当前模块' : kind === 'process' ? '过程产物不导出' : '导出当前资料';
   if (state.view === 'canvas') renderCanvas();
@@ -181,7 +189,7 @@ async function selectPage(id) {
 }
 
 function clearPrototype() {
-  state.page = null; state.annotations = []; state.frame = null; state.showAnnotations = false; state.selectedAnnotation = null;
+  state.annotate = false; state.page = null; state.annotations = []; state.frame = null; state.showAnnotations = false; state.selectedAnnotation = null;
   updateAnnotationControls();
   $('#prototype-stage').innerHTML = '<div class="empty">该模块没有原型页。</div>';
   renderAnnotationList();
@@ -192,8 +200,10 @@ async function loadAnnotations(content) {
   const current = state.page;
   content ??= await getFile(current.annotationFile);
   if (current !== state.page) return;
+  const data = JSON.parse(content);
+  if (data.pageId !== current.id || !Array.isArray(data.annotations)) throw Error('标注文件格式不正确');
   state.annotationBase = content;
-  state.annotations = JSON.parse(content).annotations || [];
+  state.annotations = data.annotations;
   renderAnnotationList();
 }
 
@@ -251,6 +261,7 @@ function renderBubbles() {
     const bubble = event.target.closest('.bubble');
     if (bubble) { event.stopPropagation(); focusAnnotation(bubble.dataset.annotation); return; }
     if (!state.annotate) return;
+    if (!state.annotationBase) return toast('标注文件读取失败，请先修复源文件');
     const bounds = overlay.getBoundingClientRect();
     const frameWindow = state.frame?.contentWindow;
     const frameDocument = state.frame?.contentDocument;
@@ -260,13 +271,57 @@ function renderBubbles() {
     const viewportY = (event.clientY - bounds.top) / bounds.height * state.page.viewport.height;
     const x = Math.max(0, Math.min(1, ((frameWindow?.scrollX || 0) + viewportX) / documentWidth));
     const y = Math.max(0, Math.min(1, ((frameWindow?.scrollY || 0) + viewportY) / documentHeight));
-    const title = prompt('标注标题'); if (!title) return;
-    const content = prompt('标注内容（建议引用 PRD 小节）') || '';
-    const number = Math.max(0, ...state.annotations.map((item) => item.number || 0)) + 1;
-    const draft = { id: `a-${state.page.id}-${String(number).padStart(3, '0')}`, number, coordinateSpace: 'document', x: +x.toFixed(4), y: +y.toFixed(4), title, content, status: 'active' };
-    try { await persistAnnotations(draft); }
-    catch (error) { toast('标注未保存：' + error.message); }
+    openNoteDialog(+x.toFixed(4), +y.toFixed(4));
   };
+}
+
+function openNoteDialog(x, y) {
+  const dialog = $('#note-dialog');
+  const form = $('#note-form');
+  const title = $('#note-title');
+  const status = $('#note-status');
+  const page = state.page;
+  form.reset();
+  status.textContent = '';
+  $('#note-heading').textContent = '添加标注 · ' + page.title;
+  const save = $('#note-save');
+  dialog.oncancel = event => { if (save.disabled) event.preventDefault(); };
+  $('#note-cancel').onclick = () => dialog.close();
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    if (!title.value.trim()) {
+      status.textContent = '请填写标注标题';
+      title.focus();
+      return;
+    }
+    if (state.page !== page) {
+      status.textContent = '页面已切换，请复制内容后重新选择标注位置。';
+      return;
+    }
+    const number = Math.max(0, ...state.annotations.map(item => item.number)) + 1;
+    const draft = {
+      id: 'a-' + page.id + '-' + String(number).padStart(3, '0'),
+      number, coordinateSpace: 'document', x, y,
+      title: title.value.trim(), content: $('#note-body').value.trim(), status: 'active'
+    };
+    status.textContent = '保存中…';
+    for (const field of form.elements) field.disabled = true;
+    try {
+      await persistAnnotations(draft);
+      dialog.close();
+      state.annotate = false;
+      updateAnnotationControls();
+      renderPrototype();
+      focusAnnotation(draft.id);
+      toast('标注已保存');
+    } catch (error) {
+      status.textContent = '标注未保存：' + error.message;
+    } finally {
+      for (const field of form.elements) field.disabled = false;
+    }
+  };
+  dialog.showModal();
 }
 
 function annotationPosition(item) {
@@ -339,7 +394,7 @@ function focusAnnotation(id) {
 function updateAnnotationControls() {
   const visibility = $('#annotation-visibility-button');
   const annotate = $('#annotate-button');
-  if (visibility) { visibility.classList.toggle('active', state.showAnnotations); visibility.textContent = state.showAnnotations ? '隐藏标注' : '显示标注'; }
+  if (visibility) { visibility.disabled = state.annotate; visibility.classList.toggle('active', state.showAnnotations); visibility.textContent = state.showAnnotations ? '隐藏标注' : '显示标注'; }
   if (annotate) { annotate.classList.toggle('active', state.annotate); annotate.textContent = state.annotate ? '结束添加' : '添加标注'; }
 }
 
@@ -602,7 +657,10 @@ async function exportModule() {
 
 function openExportDialog() {
   if (moduleKind(state.module) === 'process') return;
-  $('#export-status').textContent = ''; $('#export-dialog').showModal();
+  const hasPages = state.module.pages.length > 0;
+  $('#export-bundle-button').textContent = hasPages ? '资料包导出（文档、原型截图与标注）' : '保存文档到工作区 exports/';
+  $('#export-status').textContent = hasPages ? '' : '当前模块没有原型，仅导出文档。';
+  $('#export-dialog').showModal();
 }
 
 async function collectModuleExportData() {
@@ -708,7 +766,7 @@ function loadFrameHtml2Canvas(frameWindow, frameDocument) {
 }
 
 async function refreshExternalChanges() {
-  if (!state.module || state.editorDirty || $('#editor').open) return;
+  if (!state.module || state.editorDirty || document.querySelector('dialog[open]')) return;
   try {
     const manifest = await api('/api/manifest');
     if (JSON.stringify(manifest) !== JSON.stringify(state.manifest)) { const moduleId = state.module.id; state.manifest = manifest; state.canvasPositions = new Map(); renderNav(); const current = manifest.modules.find((module) => module.id === moduleId && !module.hidden); await selectModule(current?.id || firstVisibleModule()?.id); toast('已加载 Agent 更新的项目结构'); return; }
@@ -749,6 +807,10 @@ function bind() {
   });
   $$('.tab').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
   $('#page-select').addEventListener('change', (event) => selectPage(event.target.value));
+  $('#open-example').addEventListener('click', async () => {
+    await selectModule('foundation');
+    if (state.module?.id === 'foundation' && state.page) $('#compare-button').click();
+  });
   $('#compare-button').addEventListener('click', () => { if (state.page) { state.prototypeExpanded = false; state.inspectorOpen = true; state.inspectorTab = 'prd'; setView('prototype'); } });
   $('#exit-compare').addEventListener('click', () => setView('document'));
   $('#expand-prototype').addEventListener('click', () => { state.prototypeExpanded = !state.prototypeExpanded; state.inspectorOpen = !state.prototypeExpanded; updateReviewLayout(); requestAnimationFrame(renderPrototype); });
@@ -756,7 +818,7 @@ function bind() {
   $('#close-inspector').addEventListener('click', () => { if (state.prototypeExpanded) { state.inspectorOpen = false; updateReviewLayout(); } });
   $$('.inspector-tab').forEach((button) => button.addEventListener('click', () => setInspectorTab(button.dataset.inspector)));
   $('#annotation-visibility-button').addEventListener('click', () => { state.showAnnotations = !state.showAnnotations; updateAnnotationControls(); renderBubbles(); });
-  $('#annotate-button').addEventListener('click', () => { state.annotate = !state.annotate; if (state.annotate) state.showAnnotations = true; updateAnnotationControls(); renderPrototype(); });
+  $('#annotate-button').addEventListener('click', () => { state.annotate = !state.annotate; if (state.annotate) { state.showAnnotations = true; toast('请在原型上点击要标注的位置'); } updateAnnotationControls(); renderPrototype(); });
   $('#process-toggle').addEventListener('click', toggleProcessModules);
   $('#edit-button').addEventListener('click', openEditor); $('#editor-file').addEventListener('change', loadEditorFile); $('#save-editor').addEventListener('click', (event) => { event.preventDefault(); saveEditor(); });
   const guardClose = event => {
