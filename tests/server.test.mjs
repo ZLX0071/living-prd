@@ -100,9 +100,30 @@ test('local API validates before saving, isolates exports and rejects linked fol
   const {folder,markdown} = await response.json();
   assert.equal(fs.readFileSync(path.join(cwd,folder,markdown),'utf8').trim(),
     fs.readFileSync(path.join(cwd,'prd/01-product-definition.md'),'utf8').trim());
+  const manifest = await (await read({origin})).json();
+  manifest.product.revision = {id:'v2',affected:['foundation']};
+  const review = async () => (await fetch(base+'/api/export-review?id=foundation')).json();
+  const bundle = token => fetch(base+'/api/export', { method:'POST',
+    body:JSON.stringify({moduleId:'foundation',screenshots:[first,second],token}) });
+  assert.equal((await put('living-prd.json',manifest)).status,200);
+  const pending = await review();
+  assert.match(pending.label,/待复核/);
+  assert.equal((await bundle()).status,409);
+  manifest.modules.find(m=>m.id==='foundation').reviewedDigest = pending.digest;
+  await put('living-prd.json',manifest);
+  assert.equal((await bundle(pending.token)).status,409);
+  const confirmed = await review();
+  assert.match(confirmed.label,/本版已确认/);
+  const exported = await (await bundle(confirmed.token)).json();
+  assert.match(fs.readFileSync(path.join(cwd,exported.folder,exported.markdown),'utf8'),/版本 v2 · 本版已确认/);
+  fs.appendFileSync(path.join(cwd,file),'\n');
+  assert.equal((await bundle(confirmed.token)).status,409);
+  assert.match((await review()).label,/待复核/);
+  delete manifest.product.revision;
+  await put('living-prd.json',manifest);
   fs.writeFileSync(path.join(cwd,file),'{"pageId":"wrong","annotations":[]}');
   assert.equal((await send([first,second])).status,400);
-  assert.equal(fs.readdirSync(path.join(cwd,'exports')).length,3);
+  assert.equal(fs.readdirSync(path.join(cwd,'exports')).length,4);
 });
 
 test('generated and example workspace clients stay identical', () => {
@@ -111,4 +132,46 @@ test('generated and example workspace clients stay identical', () => {
     assert.equal(fs.readFileSync(path.join(example, 'runtime/public', file), 'utf8'),
       fs.readFileSync(new URL(file, client), 'utf8'));
   }
+});
+
+test('new iteration needs fresh confirmation for every affected module and changed input', t => {
+  const cwd = fixture(t);
+  const file = path.join(cwd, 'living-prd.json');
+  const m = JSON.parse(fs.readFileSync(file));
+  const mod = m.modules.find(item => item.id === 'foundation');
+  const check = flag => {
+    fs.writeFileSync(file, JSON.stringify(m));
+    return spawnSync(process.execPath,['runtime/server/validate.mjs',flag],{cwd,encoding:'utf8'});
+  };
+  for (const affected of [[],['missing'],['foundation','foundation']]) {
+    m.product.revision = {id:'v2',affected};
+    assert.match(check('--review').stderr,/affected/);
+  }
+  m.product.revision = {id:'v2',affected:['foundation']};
+  assert.match(check('--delivery').stderr,/本版待复核 foundation/);
+  const result = check('--review');
+  mod.reviewedDigest = result.stdout.match(/^foundation ([0-9a-f]{64}) /m)[1];
+  assert.equal(check('--delivery').status,0);
+  const page = m.pages.find(p => p.moduleId === mod.id);
+  for (const input of [mod.prd,page.file,page.annotationFile]) {
+    const target = path.join(cwd,input);
+    const original = fs.readFileSync(target);
+    fs.appendFileSync(target,'\n');
+    assert.match(check('--delivery').stderr,/本版待复核 foundation/);
+    fs.writeFileSync(target,original);
+  }
+  const relation = m.relations.find(r=>r.from===page.id || r.to===page.id);
+  const label = relation.label;
+  relation.label = '变更跳转';
+  assert.match(check('--delivery').stderr,/本版待复核 foundation/);
+  relation.label = label;
+  assert.equal(check('--delivery').status,0);
+  mod.status='draft';
+  assert.match(check('--delivery').stderr,/本版待复核 foundation/);
+  mod.status='approved';
+  m.product.revision.simulated=true;
+  assert.match(check('--delivery').stderr,/本版待复核 foundation/);
+  delete m.product.revision.simulated;
+  m.product.revision.id='v3';
+  assert.match(check('--delivery').stderr,/本版待复核 foundation/);
 });

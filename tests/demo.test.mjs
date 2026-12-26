@@ -23,6 +23,7 @@ test('Demo delivery needs code facts, scope decisions and design evidence',()=>{
     ['brief','### D-01 保留\nE-02',/未找到证据/],
     ['brief','### D-01 新增\n未记录',/用户确认/],
     ['brief',valid.brief.replace('修订','暂缓'),/未采纳/],
+    ['brief',valid.brief.replace('修订','已取代')+'\n### D-02 修订\n依据 E-01 新规则',/未采纳/],
     ['brief',valid.brief+'\n'+valid.brief,/重复编号/],
     ['design','### V-01 建议修订\n`base.css:3`',/缺少已观察/],
     ['design','### V-01 已观察\n```\n`base.css:3`\n```',/缺少代码证据/],

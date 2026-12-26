@@ -2,7 +2,7 @@ import { checkDemo, selectedFiles } from './demo.mjs';
 import { checkReferences } from '../public/trace.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertAnnotations, loadManifest, safeRelative, workspace } from './lib.mjs';
+import { reviewState, assertAnnotations, loadManifest, safeRelative, workspace } from './lib.mjs';
 
 const errors = [];
 let manifest;
@@ -168,6 +168,16 @@ for (let index = 0; index < (manifest.pages || []).length; index++) for (let nex
 
 for (const relation of manifest.relations || []) {
   if (!pages.has(relation.from) || !pages.has(relation.to)) errors.push(`Relation ${relation.id} references a missing page`);
+}
+
+if (manifest.product.revision && (process.argv.includes('--review') || process.argv.includes('--delivery'))) {
+  for (const id of manifest.product.revision.affected) {
+    try {
+      const review = reviewState(manifest, manifest.modules.find(m => m.id === id));
+      if (process.argv.includes('--review')) console.log(id, review.digest, review.label);
+      if (process.argv.includes('--delivery') && !review.current) errors.push('G5: 本版待复核 ' + id);
+    } catch (error) { errors.push(id + ': ' + error.message); }
+  }
 }
 
 if (errors.length) {

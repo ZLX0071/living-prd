@@ -3,7 +3,7 @@ import http from 'node:http';
 import { annotationTable } from '../public/export-markdown.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertAnnotations, assertManifest, assertEditable, loadManifest, runtimeDir, safeRelative, workspace } from './lib.mjs';
+import { reviewState, assertAnnotations, assertManifest, assertEditable, loadManifest, runtimeDir, safeRelative, workspace } from './lib.mjs';
 
 const port = Number(process.env.PORT || 4173);
 const publicDir = path.join(runtimeDir, 'public');
@@ -73,6 +73,12 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (req.method === 'GET' && url.pathname === '/api/manifest') return json(res, 200, loadManifest());
+    if (req.method === 'GET' && url.pathname === '/api/export-review') {
+      const manifest = loadManifest();
+      const module = manifest.modules.find(m => m.id === url.searchParams.get('id'));
+      if (!module || module.kind === 'process') throw new Error('该模块不可导出');
+      return json(res, 200, { manifest, ...reviewState(manifest, module) });
+    }
     if (req.method === 'GET' && url.pathname === '/api/file') {
       const relative = url.searchParams.get('path');
       const absolute = assertEditable(relative);
@@ -109,6 +115,10 @@ const server = http.createServer(async (req, res) => {
       const module = manifest.modules.find((item) => item.id === payload.moduleId);
       if (!module) throw new Error('Unknown module');
       if (module.kind === 'process') throw new Error('过程产物不可导出');
+      const review = reviewState(manifest, module);
+      if ((manifest.product.revision || payload.token !== undefined) && payload.token !== review.token) {
+        return json(res, 409, { error: '导出期间工作区已更新，请刷新后重新导出。' });
+      }
       const stamp = new Date().toISOString().replaceAll(':', '-').replace(/\.\d{3}Z$/, 'Z');
       const expected = new Set(module.pages);
       const screenshots = payload.screenshots ?? [];
@@ -116,6 +126,7 @@ const server = http.createServer(async (req, res) => {
       const images = new Map();
       const prd = fs.readFileSync(assertEditable(module.prd, manifest), 'utf8');
       const lines = [prd.trimEnd(), ''];
+      if (review.label) lines.unshift('> ' + review.label, '');
       if (expected.size) lines.push('## 原型截图与标注', '');
       for (const screenshot of screenshots) {
         const page = manifest.pages.find((item) => item.id === screenshot.pageId && item.moduleId === module.id);
@@ -127,6 +138,9 @@ const server = http.createServer(async (req, res) => {
         checkReferences(prd, notes.annotations);
         lines.push(`### ${page.title}`, '', `![${page.title}](./${filename})`, '');
         if (notes.annotations.length) lines.push(...annotationTable(notes.annotations), '');
+      }
+      if (review.token !== reviewState(loadManifest(), module).token) {
+        return json(res, 409, { error: '导出期间工作区已更新，请刷新后重新导出。' });
       }
       const exportsDir = safeRelative('exports').absolute;
       fs.mkdirSync(exportsDir, { recursive: true });

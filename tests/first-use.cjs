@@ -19,6 +19,7 @@ async function run() {
     const manifest=JSON.parse(read('living-prd.json'));
     const mobile=manifest.pages.find(item=>item.id==='states');
     manifest.relations.push({id:'back',from:'states',to:'components',label:'返回组件'});
+    manifest.product.revision={id:'v2',affected:['foundation']};
     mobile.device='mobile';
     mobile.viewport={width:390,height:844};
     fs.writeFileSync(path.join(cwd,'living-prd.json'),JSON.stringify(manifest));
@@ -85,12 +86,25 @@ async function run() {
       await page.locator('.bubble[title="'+marker+'"]').click();
       await page.locator('#annotation-list').getByText(marker,{exact:false}).first().waitFor();
       await page.click('#export-button');
+      // An Agent edits the file between the two export snapshots.
+      const docPath = path.join(cwd,manifest.modules.find(m=>m.id==='foundation').prd);
+      const originalDoc = fs.readFileSync(docPath,'utf8');
+      let reviews = 0;
+      await page.route('**/api/export-review?*',async route=>{
+        if (++reviews === 2) fs.appendFileSync(docPath,'\n新修订');
+        await route.continue();
+      });
+      await page.click('#export-download-button');
+      await page.locator('#export-status').filter({hasText:'请刷新后重新导出'}).waitFor();
+      fs.writeFileSync(docPath,originalDoc);
+
       const [download] = await Promise.all([page.waitForEvent('download'),page.click('#export-download-button')]);
       assert.equal(download.suggestedFilename(),'foundation-feishu-notion.md');
       const [response] = await Promise.all([page.waitForResponse(r=>r.url()===base+'/api/export'),page.click('#export-bundle-button')]);
       const {folder,markdown} = await response.json();
       assert.ok(response.ok());
       for (const source of [read(path.join(folder,markdown)),fs.readFileSync(await download.path(),'utf8')]) {
+        assert.match(source,/版本 v2 · 待复核/);
         assert.ok(source.includes(marker));
         assert.ok(source.includes('测试 \\| 说明 下一行'));
       }

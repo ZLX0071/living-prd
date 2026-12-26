@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,6 +62,15 @@ export function assertManifest(manifest) {
       ids.add(item.id);
     }
   }
+  const revision = manifest.product.revision;
+  if (revision !== undefined && (!revision || typeof revision.id !== 'string' ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/.test(revision.id) ||
+      (revision.simulated !== undefined && typeof revision.simulated !== 'boolean') ||
+      !Array.isArray(revision.affected) || !revision.affected.length ||
+      new Set(revision.affected).size !== revision.affected.length ||
+      revision.affected.some(id => !manifest.modules.some(m => m.id === id)))) {
+    throw new Error('product.revision 需要版本 id 和不重复的受影响模块 affected');
+  }
   const owners = new Map();
   for (const module of manifest.modules) {
     if (!/^(prd|reference|shaping)\/.+\.md$/.test(module.prd) || !Array.isArray(module.pages)) throw new Error(`Invalid prd or pages for ${module.id}`);
@@ -97,4 +107,25 @@ export function assertAnnotations(page, annotations) {
     if (annotation.anchor !== undefined && ![annotation.anchor?.x, annotation.anchor?.y].every((n) => typeof n === 'number' && n >= 0 && n <= 1)) errors.push(`Annotation ${annotation.id} has invalid anchor`);
   }
   if (errors.length) throw new Error(errors.join('; '));
+}
+
+// A review stamp detects changed inputs. Only a human decision grants approval.
+export function reviewState(manifest, module) {
+  const { revision } = manifest.product;
+  const pages = manifest.pages.filter(p => module.pages.includes(p.id));
+  const relations = manifest.relations.filter(r => module.pages.includes(r.from) || module.pages.includes(r.to));
+  const files = [module.prd, ...pages.flatMap(p => [p.file, p.annotationFile])];
+  if (pages.length) {
+    files.push(...[...editablePaths(manifest)].filter(f => f.startsWith('prototypes/shared/')).sort());
+  }
+  const { status, reviewedDigest, hidden, ...scope } = module;
+  const digest = createHash('sha256').update(JSON.stringify([
+    revision?.id, Boolean(revision?.simulated), scope, pages.map(({canvas, ...page}) => page), relations,
+    files.map(f => [f, fs.readFileSync(assertEditable(f, manifest), 'utf8')])
+  ])).digest('hex');
+  const affected = revision?.affected.includes(module.id);
+  const current = status === 'approved' && (!affected || digest === reviewedDigest);
+  const label = revision ? `版本 ${revision.id} · ${revision.simulated ? '模拟评审 · ' : ''}${current ? (affected ? '本版已确认' : '沿用原确认') : '待复核'}` : '';
+  const token = createHash('sha256').update(JSON.stringify([manifest, digest])).digest('hex');
+  return { digest, current, label, token };
 }

@@ -35,8 +35,6 @@ function toast(message) {
 
 async function boot() {
   state.manifest = await api('/api/manifest');
-  $('#product-name').textContent = state.manifest.product.name;
-  $('#product-type').textContent = `${state.manifest.product.type} / ${state.manifest.product.status}`;
   renderNav();
   bind();
   await selectModule(firstVisibleModule()?.id);
@@ -65,6 +63,9 @@ function updateProcessToggle() {
 }
 
 function renderNav() {
+  const { name, type, status, revision } = state.manifest.product;
+  $('#product-name').textContent = name;
+  $('#product-type').textContent = [type, status, revision?.id].filter(Boolean).join(' / ');
   const groups = [
     { title: '正式 PRD', kinds: ['prd'] },
     { title: '产品研究与参考', kinds: ['shaping', 'reference'] },
@@ -670,6 +671,16 @@ async function saveEditor() {
   }
 }
 
+async function exportReview(previousToken) {
+  const id = state.module.id;
+  const review = await api('/api/export-review?id=' + encodeURIComponent(id));
+  if (id !== state.module.id || JSON.stringify(review.manifest) !== JSON.stringify(state.manifest) ||
+      (previousToken && previousToken !== review.token)) {
+    throw new Error('工作区已更新，请刷新后重新导出。');
+  }
+  return review;
+}
+
 async function exportModule() {
   const pages = state.manifest.pages.filter((page) => state.module.pages.includes(page.id));
   const moduleId = state.module.id;
@@ -677,9 +688,10 @@ async function exportModule() {
   toast('正在生成资料包…');
   $('#export-button').disabled = true; setStatus(`正在截取 ${pages.length} 个原型…`);
   try {
+    const { token } = await exportReview();
     const screenshots = [];
     for (const page of pages) screenshots.push({ pageId: page.id, dataUrl: await capturePage(page) });
-    const result = await api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ moduleId, screenshots }) });
+    const result = await api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ moduleId, screenshots, token }) });
     toast(`已导出到 ${result.folder}`); setStatus('导出完成');
   } catch (error) { toast(`导出失败：${error.message}`); setStatus('导出失败'); }
   finally { $('#export-bundle-button').disabled = false; $('#export-button').disabled = moduleKind(state.module) === 'process'; }
@@ -694,14 +706,18 @@ function openExportDialog() {
 }
 
 async function collectModuleExportData() {
-  const pages = state.manifest.pages.filter((page) => state.module.pages.includes(page.id));
+  const { token, label } = await exportReview();
+  const pages = state.manifest.pages.filter(page => state.module.pages.includes(page.id));
+  // Export reads must not advance the editor's conflict-detection snapshots.
+  const read = async path => (await api('/api/file?path=' + encodeURIComponent(path))).content;
   const annotationsByPage = {};
+  const prd = await read(state.module.prd);
   for (const page of pages) {
-    annotationsByPage[page.id] = JSON.parse(await getFile(page.annotationFile)).annotations || [];
+    annotationsByPage[page.id] = JSON.parse(await read(page.annotationFile)).annotations || [];
+    checkReferences(prd, annotationsByPage[page.id]);
   }
-  const prd = await getFile(state.module.prd);
-  for (const page of pages) checkReferences(prd, annotationsByPage[page.id]);
-  return { pages, annotationsByPage, prd };
+  await exportReview(token);
+  return { pages, annotationsByPage, prd, reviewLabel: label };
 }
 
 async function copyText(text) {
@@ -717,8 +733,8 @@ async function copyText(text) {
 
 async function copyFeishuNotionMarkdown() {
   try {
-    const { pages, annotationsByPage, prd } = await collectModuleExportData();
-    const markdown = buildFeishuNotionMarkdown({ product: state.manifest.product, module: state.module, prd, pages, annotationsByPage });
+    const data = await collectModuleExportData();
+    const markdown = buildFeishuNotionMarkdown({ product: state.manifest.product, module: state.module, ...data });
     await copyText(markdown);
     toast('已复制飞书/Notion Markdown，可直接粘贴到文档');
   } catch (error) { toast(`复制失败：${error.message}`); }
@@ -726,8 +742,8 @@ async function copyFeishuNotionMarkdown() {
 
 async function downloadFeishuNotionMarkdown() {
   try {
-    const { pages, annotationsByPage, prd } = await collectModuleExportData();
-    const markdown = buildFeishuNotionMarkdown({ product: state.manifest.product, module: state.module, prd, pages, annotationsByPage });
+    const data = await collectModuleExportData();
+    const markdown = buildFeishuNotionMarkdown({ product: state.manifest.product, module: state.module, ...data });
     const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url; link.download = `${state.module.id}-feishu-notion.md`; link.click();

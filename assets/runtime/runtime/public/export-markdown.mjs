@@ -60,13 +60,14 @@ export function annotationTable(items) {
   ];
 }
 
-export function buildFeishuNotionMarkdown({ product = {}, module, prd = '', pages = [], annotationsByPage = {}, exportedAt = new Date() } = {}) {
+export function buildFeishuNotionMarkdown({ product = {}, module, reviewLabel = '', prd = '', pages = [], annotationsByPage = {}, exportedAt = new Date() } = {}) {
   if (!module) throw new Error('buildFeishuNotionMarkdown requires a module');
   const date = exportedAt instanceof Date ? exportedAt : new Date(exportedAt || Date.now());
   const lines = [];
   lines.push(`# ${module.title}`);
   lines.push('');
   lines.push(`> 导出自 Living PRD 工作区「${product.name || '未命名产品'}」· ${module.title} · ${date.toISOString().slice(0, 10)}`);
+  if (reviewLabel) lines.push('> ' + inline(reviewLabel));
   lines.push('> 已为飞书 / Notion 适配：Mermaid 流程图折叠为节点说明，页面标注转为表格。截图请使用资料包导出，交互原型请在工作区查看。');
   lines.push('');
   lines.push(transformPrd(prd).trimEnd());

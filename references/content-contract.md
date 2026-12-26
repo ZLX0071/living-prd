@@ -189,3 +189,7 @@
 - 底座只允许读写 manifest 明确引用的 Markdown、HTML 和标注 JSON，以及 `prototypes/shared/` 下文件。
 - 底座编辑器使用显式“保存”动作，成功后重新读取并更新视图。不使用仅存于浏览器的 localStorage 作为真相源。
 - 后端拒绝绝对路径、`..`、符号链接逃逸和契约之外的文件扩展名。
+
+### 可选的版本复核
+
+按[版本迭代流程](authoring-workflow.md#版本迭代)使用 product.revision（id、affected、可选 simulated）与 modules[].reviewedDigest。未登记版本时沿用原校验。已登记时，受影响项须同时具备本版内容摘要和 approved 才能通过交付检查。导出前 GET `/api/export-review?id=<模块ID>` 获取 token，POST `/api/export` 同时提交 token；内容变化返回 409。旧版未登记版本的直接调用仍兼容。token 用于校验文件一致性，不承担身份验证。
