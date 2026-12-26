@@ -1,0 +1,48 @@
+name: Living PRD acceptance
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare dependencies before offline validation
+        run: |
+          npm ci --prefix examples/ai-interview-coach --ignore-scripts --no-audit --no-fund
+          mkdir "$RUNNER_TEMP/workspace"
+          cp assets/runtime/package.json "$RUNNER_TEMP/workspace/"
+          npm install --prefix "$RUNNER_TEMP/workspace" --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright@1.59.1
+          "$RUNNER_TEMP/qa/node_modules/.bin/playwright" install --with-deps webkit firefox
+          echo "NODE_PATH=$RUNNER_TEMP/qa/node_modules" >> "$GITHUB_ENV"
+      - name: Verify installed Skill, workspaces and offline delivery
+        run: |
+          mkdir dist
+          python3 tests/release.py dist/living-prd.zip --browser chrome --browser webkit --browser firefox
+          cd dist
+          sha256sum living-prd.zip > SHA256SUMS
+          echo "$GITHUB_SHA" > revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: living-prd-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

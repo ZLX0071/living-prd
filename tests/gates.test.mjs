@@ -36,13 +36,20 @@ test('draft checks permit work in progress, G5 checks approvals and plan visibil
   const manifestFile = path.join(cwd,'living-prd.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
   const validate = (...args) => spawnSync(process.execPath,['runtime/server/validate.mjs',...args],{cwd,encoding:'utf8'});
+  const next = () => spawnSync(process.execPath,[path.resolve('tests/next_review.mjs')],{cwd,encoding:'utf8'});
   assert.equal(validate('--delivery').status,0);
+  assert.equal(JSON.parse(next().stdout).next.gate,'G5');
   manifest.modules.find(m=>m.id==='plan').hidden=false;
   manifest.modules[0].status='draft';
   manifest.modules.find(m=>m.id==='shaping-brief').status='draft';
   manifest.modules.find(m=>m.id==='design-system').status='draft';
   fs.writeFileSync(manifestFile,JSON.stringify(manifest));
   assert.equal(validate().status,0);
+  const before=fs.readFileSync(manifestFile,'utf8');
+  const queue=JSON.parse(next().stdout);
+  assert.equal(queue.next.id,'shaping-brief');
+  assert.deepEqual(queue.tasks.map(t=>t.gate),['G0','G2','G3-R1','G5']);
+  assert.equal(fs.readFileSync(manifestFile,'utf8'),before);
   const result=validate('--delivery');
   assert.equal(result.status,1);
   assert.match(result.stderr,/隐藏计划/);
@@ -53,5 +60,6 @@ test('draft checks permit work in progress, G5 checks approvals and plan visibil
   const data=JSON.parse(fs.readFileSync(file));
   data.annotations[0].requirementId='F-int-01';
   fs.writeFileSync(file,JSON.stringify(data));
+  assert.equal(next().status,1);
   assert.match(validate().stderr,/prep-home.*F-int-01/);
 });

@@ -7,7 +7,8 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <aside class="nav-rail" id="nav"><div class="nav-brand">LP　Living PRD</div><div id="nav-items"></div></aside>
+  <aside class="nav-rail" id="nav" aria-label="文档目录"><div class="nav-brand">LP　Living PRD<button id="nav-close" class="icon-button" aria-label="关闭目录">×</button></div><div id="nav-items"></div></aside>
+  <div id="nav-dismiss" hidden></div>
   <div class="shell">
     <header class="topbar">
       <div><div class="eyebrow" id="product-type">LIVING PRD</div><h1 id="product-name">Loading…</h1><span id="review-state" role="status"></span></div>
@@ -37,6 +38,7 @@
       <label>标题<input id="note-title" required autofocus placeholder="例如：空状态操作"></label>
       <label id="rule-label" hidden>关联 PRD 规则<select id="note-rule"></select></label>
       <label>说明（可选）<textarea id="note-body" rows="4" placeholder="补充交互规则或引用 PRD 小节"></textarea></label>
+      <label class="note-scope"><input type="checkbox" id="note-external">对外展示标题和说明</label>
       <div id="note-status" role="alert"></div>
       <div class="actions">
         <button type="button" class="button" id="note-cancel">取消</button>
@@ -54,7 +56,18 @@
       <div class="actions"><button class="button" type="button" id="feedback-cancel">取消</button><button class="button primary" id="feedback-save">记录反馈</button></div>
     </form>
   </dialog>
-  <dialog id="export-dialog" ><form method="dialog" class="editor-head"><strong>导出当前内容</strong><button class="icon-button" aria-label="关闭" value="cancel">×</button></form><div class="export-options"><span id="export-status" role="status"></span><button id="export-bundle-button" class="button">资料包导出（PRD + 原型截图）</button><button id="export-copy-button" class="button primary">复制飞书 / Notion Markdown</button><button id="export-download-button" class="button">下载飞书 / Notion Markdown（.md）</button><p class="export-hint">资料包保存在工作区 exports/ 下，标注列在对应截图下方。下载的 Markdown 保存在浏览器下载目录，包含标注表和流程说明，不含截图。</p></div></dialog>
+  <dialog id="export-dialog" ><form method="dialog" class="editor-head"><strong>导出材料</strong><button class="icon-button" aria-label="关闭" value="cancel">×</button></form><div class="export-options"><span id="export-status" role="status"></span><button id="delivery-preview" class="button primary">预览对外交付 · 全部正式 PRD</button>
+    <p class="export-hint">离线网页包含原型截图和已勾选公开的标注。排除评审历史与过程材料。</p>
+    <strong>内部使用 · 当前模块</strong>
+    <p class="export-hint">以下三项含评审署名、讨论及处理记录，请勿直接外发。</p>
+    <button id="export-bundle-button"  class="button">资料包导出（PRD + 原型截图）</button><button id="export-copy-button" class="button">复制飞书 / Notion Markdown</button><button id="export-download-button" class="button">下载飞书 / Notion Markdown（.md）</button><p class="export-hint">资料包保存在工作区 exports/ 下，标注列在对应截图下方。下载的 Markdown 保存在浏览器下载目录，包含标注表和流程说明，不含截图。</p></div></dialog>
+  <dialog id="delivery" aria-label="对外交付预览">
+    <form method="dialog" class="editor-head"><strong>对外交付 · 离线网页</strong><button class="icon-button" aria-label="关闭预览">×</button></form>
+    <iframe sandbox title="接收方阅读预览"></iframe>
+    <footer><p id="delivery-info"></p>
+    <label><input type="checkbox" id="delivery-check">我已检查正文、标注和截图，确认可对外提供</label>
+    <button class="button primary" id="delivery-save" disabled>下载离线网页</button></footer>
+  </dialog>
   <dialog id="editor"><form method="dialog" class="editor-head"><strong>编辑源文件</strong><span id="editor-status" role="status"></span><button class="icon-button" aria-label="关闭" value="cancel">×</button></form><div class="editor-tools"><select aria-label="选择源文件" id="editor-file"></select><button id="save-editor" class="button primary">保存</button></div>
     <section id="conflict" hidden>
       <div>磁盘新版（只读） · 请将需要的改动合并到下方草稿。</div>

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>出片 v2.2 · 海岸系列</title>
+<link rel="stylesheet" href="../shared/proof.css">
+<style>
+dialog {color:inherit; border:1px solid var(--line); border-radius:14px; padding:22px; max-width:min(92vw,430px)}
+dialog::backdrop {background:#16393866}
+dialog h2 {margin:0 0 12px; font-size:20px}
+label {display:flex; gap:8px; align-items:center; padding:10px 0 18px}
+input {accent-color:var(--ink);width:19px;height:19px}
+#privacy {display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding-top:14px}
+#privacy div {flex:1 0 180px}
+#privacy small {display:block;color:#44605d}
+#feedback {margin:8px 0;min-height:24px}
+#notice {font-size:14px;margin:6px 0}
+#end {background:none;border:0;text-decoration:underline;font-size:14px}
+#resume p {margin-bottom:12px}
+#consent .actions {justify-content:space-between}
+</style>
+<body data-scope="sample-A/coast-1" data-access="granted">
+<main></main>
+<dialog id="help" aria-labelledby="help-title">
+  <h2 id="help-title">初选帮助</h2>
+  <p>没有访问权限或相册不足两张时，请联系摄影师。提交超时请先查回执，确认未送达后再重试。</p>
+  <p>暂存仅供个人设备使用。浏览器可能复制或恢复标签页，共享设备请保持关闭。结束访问时清除本页选择。</p>
+  <p><a id="more" data-nav="shortlist-states" href="./shortlist-states.html">查看异常示例</a></p>
+  <button id="close-help">返回初选</button>
+</dialog>
+<dialog id="consent" aria-labelledby="consent-title">
+  <h2 id="consent-title">刷新后继续选片？</h2>
+  <p>仅在当前标签页保存照片编号、模拟会话范围和开启时间。不保存照片或片名，不上传。15 分钟后失效，改选不延长。</p>
+  <p>共享设备请勿开启。随时可关闭，提交时删除。浏览器可能复制标签页，关闭标签页不保证立即清理。</p>
+  <label><input id="personal" type="checkbox" autocomplete="off">这是我的个人设备，我同意暂存</label>
+  <div class="actions"><button id="cancel">不暂存</button><button id="allow" class="primary" disabled>开启暂存</button></div>
+</dialog>
+<script type="module">
+import {layout,card,names} from '../shared/proof.js';
+import {draftStore} from '../shared/draft.js';
+
+layout('海岸系列','双片套餐 · 选满 2 张后核对精修清单。',`
+<article id="resume" hidden>
+  <strong>有一份本页暂存</strong>
+  <p>仅限本人恢复。演示只模拟授权核验，不验证真实身份。</p>
+  <div class="actions"><button id="discard">丢弃</button><button class="primary" id="restore">模拟本人验证并恢复</button></div>
+</article>
+<section id="sheet" data-requirement="F-pick-01"></section>
+<footer><strong id="count"></strong><button class="primary" id="review">核对清单</button></footer>
+<article hidden id="confirm"><strong id="ids"></strong><div class="actions"><button id="back">返回修改</button><button class="primary" id="send">确认提交</button></div></article>
+<p role="status" id="feedback" data-requirement="F-pick-02"></p>
+<div id="privacy" data-requirement="F-pick-04">
+  <div><strong id="mode">刷新后不保留</strong><small>共享设备请保持关闭</small></div>
+  <button id="toggle">暂存 15 分钟</button>
+</div>
+<p id="notice" role="status"></p>
+<button id="end" data-requirement="F-pick-05">结束访问并清除</button>`,'shortlist-states','初选帮助');
+const get = id => document.getElementById(id);
+const link = document.querySelector('main a');
+const params = new URLSearchParams(location.search);
+const preview = params.has('capture') || params.has('canvas');
+const scope = document.body.dataset.scope;
+const authorized = () => !!scope && document.body.dataset.access === 'granted' && document.body.dataset.scope === scope;
+const store = draftStore(scope,names.length,preview);
+const chosen = new Set();
+let locked = false, failed = false, ended = false, sending = false;
+let started = null, pending = false, timer, request;
+const notice = text => { get('notice').textContent = text; };
+
+function drop(text) {
+  clearTimeout(timer);
+  started = null;
+  pending = false;
+  notice(store.clear() ? text : '无法确认已清除，请清理浏览器站点数据后再交给他人。');
+}
+
+function stop() {
+  ended = true;
+  clearTimeout(request);
+  chosen.clear();
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  drop('本页选择已清除。');
+  const message = get('notice').textContent;
+  document.querySelector('main').innerHTML = '<h1>访问已结束</h1><p role="status"></p>';
+  document.querySelector('main p').textContent = message;
+}
+
+function check() {
+  if (ended) return false;
+  if (!authorized()) { stop(); return false; }
+  if (started !== null && !store.fresh(started)) {
+    drop('暂存已过期，请重新选片。');
+    chosen.clear();
+    locked = failed = false;
+    get('ids').textContent = '';
+    get('confirm').hidden = true;
+    get('send').textContent = '确认提交';
+    draw();
+    return false;
+  }
+  return true;
+}
+
+function arm(time) {
+  started = time;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    if (check() && started !== null) arm(started);
+  },Math.max(1,store.until(time)-Date.now()));
+}
+
+function save() {
+  if (started === null) return;
+  if (!chosen.size) return drop('清单已空，已关闭暂存。');
+  if (!store.write(started,[...chosen])) drop('无法暂存，仍可在本页选片。');
+}
+
+function draw() {
+  const frozen = locked || pending;
+  get('resume').hidden = !pending;
+  get('more').hidden = chosen.size > 0 || pending;
+  get('count').textContent = '已选 '+chosen.size+' / 2';
+  get('review').disabled = frozen || chosen.size !== 2;
+  get('toggle').disabled = pending || !chosen.size || sending || preview || (locked && started === null);
+  get('mode').textContent = started === null || pending ? '刷新后不保留' :
+    '暂存至 '+new Date(store.until(started)).toLocaleTimeString('zh-CN',{hour12:false});
+  get('toggle').textContent = started === null || pending ? '暂存 15 分钟' : '关闭并删除';
+  if (!locked) get('feedback').textContent = pending ? '请选择恢复或丢弃。' :
+    chosen.size<2 ? '还需选 '+(2-chosen.size)+' 张' : '已选满 2 张，可核对清单。';
+  get('sheet').innerHTML = names.map((_,i)=>card(i,chosen.has(i))).join('');
+  for (const btn of get('sheet').children) {
+    btn.disabled = frozen;
+    btn.onclick = () => {
+      if (!check()) return;
+      const i = Number(btn.dataset.id);
+      if (chosen.has(i)) chosen.delete(i);
+      else if (chosen.size < 2) chosen.add(i);
+      else { get('feedback').textContent='已选满 2 张，请先取消一张。'; return; }
+      save(); draw(); get('sheet').children[i].focus();
+    };
+  }
+}
+
+get('toggle').onclick = () => {
+  if (!check()) return;
+  if (started !== null) { drop('已删除暂存，本页选择仍保留。'); draw(); return; }
+  get('personal').checked = false;
+  get('allow').disabled = true;
+  get('consent').showModal();
+};
+get('personal').onchange = e => { get('allow').disabled = !e.target.checked; };
+get('cancel').onclick = () => get('consent').close();
+get('allow').onclick = () => {
+  get('consent').close();
+  if (!check() || !get('personal').checked || !chosen.size) return;
+  notice('本标签页暂存，改选不延长。');
+  arm(Date.now()); save(); draw();
+};
+get('discard').onclick = () => { drop('已丢弃暂存。'); draw(); };
+get('restore').onclick = () => {
+  if (!check()) return;
+  const draft = store.read();
+  if (!draft || draft.start !== started) drop('暂存不可用，请重新选片。');
+  else {
+    draft.ids.forEach(i=>chosen.add(i));
+    pending = false;
+    notice('已恢复选择，请重新核对。');
+  }
+  draw();
+};
+link.removeAttribute('data-nav');
+link.href='#help';
+link.onclick = e => { e.preventDefault(); if (check()) get('help').showModal(); };
+get('close-help').onclick = () => get('help').close();
+get('end').onclick = stop;
+
+get('review').onclick = () => {
+  if (!check()) return;
+  locked = true; draw(); get('confirm').hidden = false;
+  get('ids').textContent = '精修清单 · '+[...chosen].sort().map(i=>'0'+(i+1)+' '+names[i]).join('、');
+  get('feedback').textContent='核对无误后确认。此演示不真实发送。';
+  get('send').focus();
+};
+get('back').onclick = () => {
+  if (!check()) return;
+  locked = failed = false;
+  get('confirm').hidden = true;
+  get('ids').textContent = '';
+  get('send').textContent = '确认提交';
+  draw();
+};
+get('send').onclick = () => {
+  if (!check()) return;
+  drop('提交前已关闭暂存。');
+  sending = true; draw();
+  get('send').disabled = get('back').disabled = true;
+  get('feedback').textContent='正在确认，请稍候';
+  request = setTimeout(()=>{
+    if (!check()) return;
+    sending = false;
+    if (!failed) {
+      failed = true;
+      get('send').disabled = get('back').disabled = false;
+      get('feedback').textContent='模拟未送达，已保留 '+get('ids').textContent+'。';
+      get('send').textContent='重试提交'; get('send').focus();
+    } else {
+      get('confirm').hidden=true;
+      get('feedback').textContent='模拟回执 P-001 · '+get('ids').textContent+' · 未真实发送';
+    }
+  },300);
+};
+
+function resume() {
+  if (!check()) return;
+  const draft = store.read();
+  if (draft) { pending = true; arm(draft.start); }
+  else if (store.error) notice(store.error);
+  draw();
+}
+window.addEventListener('pageshow',e => { if (e.persisted) location.reload(); });
+window.addEventListener('focus',check);
+document.addEventListener('visibilitychange',check);
+resume();
+</script>
+</body></html>

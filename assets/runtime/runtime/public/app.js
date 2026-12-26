@@ -1,3 +1,4 @@
+import { checkText, recipientHtml } from './delivery.mjs';
 import { checkReferences, inspectTarget, requirementIds } from './trace.mjs';
 import { marked } from '/vendor/marked.js';
 import mermaid from '/vendor/mermaid.js';
@@ -285,6 +286,21 @@ function renderBubbles() {
   };
 }
 
+function guardDismiss(dialog, cancel, busy, dirty, prompt) {
+  const mayClose = () => !busy() && (!dirty() || confirm(prompt));
+  dialog.oncancel = event => { if (!mayClose()) event.preventDefault(); };
+  cancel.onclick = () => { if (mayClose()) dialog.close(); };
+}
+
+function noteDirty() {
+  return $('#note-title').value.trim() || $('#note-body').value.trim() ||
+    $('#note-rule').value || $('#note-external').checked;
+}
+
+function feedbackDirty() {
+  return $('#feedback-message').value.trim() || $('#feedback-author').value.trim();
+}
+
 function openNoteDialog(x, y) {
   const dialog = $('#note-dialog');
   const form = $('#note-form');
@@ -298,8 +314,7 @@ function openNoteDialog(x, y) {
   status.textContent = '';
   $('#note-heading').textContent = '添加标注 · ' + page.title;
   const save = $('#note-save');
-  dialog.oncancel = event => { if (save.disabled) event.preventDefault(); };
-  $('#note-cancel').onclick = () => dialog.close();
+  guardDismiss(dialog, $('#note-cancel'), () => save.disabled, noteDirty, '放弃未保存的标注？');
   form.onsubmit = async event => {
     event.preventDefault();
     if (save.disabled) return;
@@ -318,6 +333,7 @@ function openNoteDialog(x, y) {
       number, coordinateSpace: 'document', x, y,
       title: title.value.trim(), content: $('#note-body').value.trim(), status: 'active'
     };
+    if ($('#note-external').checked) draft.external = true;
     if ($('#note-rule').value) draft.requirementId = $('#note-rule').value;
     status.textContent = '保存中…';
     for (const field of form.elements) field.disabled = true;
@@ -402,7 +418,7 @@ function renderAnnotationList() {
 const feedbackActions = {reply:'回复',resolve:'解决',reopen:'重开'};
 
 function feedbackHistory(item) {
-  return (item.feedback || []).map(entry => `<div class="discussion"><small>${escapeHtml(entry.author)} · ${feedbackActions[entry.action]} · ${escapeHtml(new Date(entry.at).toLocaleString('zh-CN'))}</small><p>${escapeHtml(entry.message)}</p></div>`).join('');
+  return (item.feedback || []).map(entry => `<div class="discussion"><small>${escapeHtml(entry.author)} · ${entry.ticket ? escapeHtml(entry.from + ' / ' + entry.ticket) + ' · ' : ''}${feedbackActions[entry.action]} · ${escapeHtml(new Date(entry.at).toLocaleString('zh-CN'))}</small><p>${escapeHtml(entry.message)}</p></div>`).join('');
 }
 
 function openFeedback(id) {
@@ -413,18 +429,28 @@ function openFeedback(id) {
   let base = state.annotationBase;
   let changed = false;
   const original = state.annotations.find(note => note.id === id);
+  const follow = state.manifest.product.revision?.reissue;
+  const linked = follow?.page === page.id && follow.noteId === id;
   save.disabled = false;
   const actions = original.status === 'resolved' ? ['reopen'] : ['reply','resolve'];
   action.replaceChildren(...actions.map(value => new Option(feedbackActions[value],value)));
   $('#feedback-heading').textContent = '#' + original.number + ' ' + original.title;
+  if (linked) $('#feedback-heading').textContent += ' · ' + follow.from + ' / ' + follow.ticket;
   message.value = status.textContent = '';
   $('#feedback-author').value = '';
-  dialog.oncancel = event => { if ((save.disabled && !changed) || (message.value.trim() && !confirm('放弃未提交的反馈？'))) event.preventDefault(); };
-  $('#feedback-cancel').onclick = () => dialog.close();
+  guardDismiss(dialog, $('#feedback-cancel'), () => save.disabled && !changed, feedbackDirty, '放弃未提交的反馈？');
   form.onsubmit = async event => {
     event.preventDefault();
     if (save.disabled || page !== state.page) return;
     const entry = { action:action.value, message:message.value.trim(), author:$('#feedback-author').value.trim(), at:new Date().toISOString() };
+    if (linked) {
+      entry.from = follow.from;
+      entry.ticket = follow.ticket;
+      if (entry.action === 'resolve' && !original.feedback?.some(e => e.ticket === entry.ticket && e.from === entry.from)) {
+        status.textContent = '请先回复并记录本次客户意见，再复核解决。';
+        return;
+      }
+    }
     if (!entry.message || !entry.author) { status.textContent = '请填写署名和处理依据'; return; }
     const data = JSON.parse(base);
     const item = data.annotations.find(note => note.id === id);
@@ -530,7 +556,7 @@ function renderCanvas() {
     const {width, height} = page.viewport;
     const scale = Math.min(438 / width, 264 / height);
     const left = (438 - width * scale) / 2;
-    return `<article class="canvas-card" data-page="${page.id}"><header><strong>${escapeHtml(page.title)}</strong><span class="mono">${page.device}</span></header><iframe title="${escapeHtml(page.title)}" tabindex="-1" style="width:${width}px;height:${height}px;transform:translateX(${left}px) scale(${scale})" src="/content/${encodeURI(page.file)}"></iframe></article>`;
+    return `<article class="canvas-card" data-page="${page.id}"><header><strong>${escapeHtml(page.title)}</strong><span class="mono">${page.device}</span></header><iframe title="${escapeHtml(page.title)}" tabindex="-1" style="width:${width}px;height:${height}px;transform:translateX(${left}px) scale(${scale})" src="/content/${encodeURI(page.file)}?canvas=1"></iframe></article>`;
   }).join('');
   canvas.innerHTML = `<svg><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#666"/></marker></defs><g id="canvas-relations"></g></svg>${cards}`;
   canvas.querySelectorAll('.canvas-card').forEach((card) => {
@@ -852,22 +878,88 @@ async function downloadFeishuNotionMarkdown() {
   } catch (error) { toast(`下载失败：${error.message}`); }
 }
 
-function capturePage(page) {
+async function previewDelivery() {
+  const button = $('#delivery-preview'), dialog = $('#delivery');
+  const check = $('#delivery-check'), save = $('#delivery-save');
+  button.disabled = true;
+  toast('正在核对正式模块并截取原型…');
+  try {
+    const data = await api('/api/delivery');
+    const snapshot = JSON.stringify(data);
+    const verify = async () => {
+      if (snapshot !== JSON.stringify(await api('/api/delivery'))) throw Error('材料已变化，请关闭后重新预览。');
+    };
+    const pages = data.modules.flatMap(m => m.pages);
+    for (const page of pages) page.png = await capturePage(page,true);
+    const html = recipientHtml(data, text => marked.parse(text));
+    await verify();
+    if (!$('#export-dialog').open) return;
+    const preview = dialog.querySelector('iframe');
+    preview.srcdoc = html;
+    const count = pages.reduce((sum,p) => sum + p.notes.length,0);
+    $('#delivery-info').textContent = `公开 ${count} 条标注，排除 ${data.omitted} 条。请逐页检查，自动检测无法识别图片中的敏感内容。`;
+    check.checked = false;
+    save.disabled = true;
+    check.onchange = () => { save.disabled = !check.checked; };
+    save.onclick = async () => {
+      if (!check.checked) return;
+      save.disabled = check.disabled = true;
+      try {
+        await verify();
+        if (!dialog.open || preview.srcdoc !== html) return;
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+        link.download = 'delivery' + (data.version ? '-' + data.version : '') + '.html';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href),1000);
+      } catch (error) {
+        $('#delivery-info').textContent = error.message;
+        check.checked = false;
+      } finally { check.disabled = false; save.disabled = !check.checked; }
+    };
+    dialog.onclose = () => { preview.removeAttribute('srcdoc'); save.onclick = null; };
+    $('#export-status').textContent = '';
+    dialog.showModal();
+  } catch (error) { toast('无法生成对外材料：' + error.message); }
+  finally { button.disabled = false; }
+}
+
+function capturePage(page, external = false) {
   return new Promise((resolve, reject) => {
-    const frame = document.createElement('iframe'); frame.className = 'capture-frame'; frame.width = page.viewport.width; frame.height = page.viewport.height; frame.src = `/content/${encodeURI(page.file)}?capture=${Date.now()}`; document.body.appendChild(frame);
+    const frame = document.createElement('iframe');
+    frame.className = 'capture-frame';
+    frame.inert = true;
+    frame.setAttribute('aria-hidden','true');
+    frame.width = page.viewport.width;
+    frame.height = page.viewport.height;
+    const cleanup = () => { clearTimeout(timer); frame.remove(); };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`${page.title} 截图超时，请检查图片和字体是否可用后重试`));
+    }, 30000);
     frame.onload = async () => {
       try {
         const frameWindow = frame.contentWindow, frameDocument = frame.contentDocument;
         await inlineFrameStyles(frameDocument);
-        await waitForFrameAssets(frameWindow, frameDocument);
+        await waitForFrameAssets(frameDocument);
         const html2canvas = await loadFrameHtml2Canvas(frameWindow, frameDocument);
         frameWindow.scrollTo(0, 0);
         const background = frameWindow.getComputedStyle(frameDocument.body).backgroundColor || '#ffffff';
-        const canvas = await html2canvas(frameDocument.body, { width:page.viewport.width, height:page.viewport.height, windowWidth:page.viewport.width, windowHeight:page.viewport.height, scrollX:0, scrollY:0, x:0, y:0, scale:1, useCORS:true, allowTaint:false, backgroundColor:background, logging:false });
+        if (external) {
+          const body = frameDocument.body;
+          if (!body || (!body.innerText.trim() && !body.querySelector('img,canvas,svg'))) throw Error('原型内容为空');
+          if (body.querySelector('[data-internal],input[type=password],iframe') ||
+              [...frameDocument.images].some(img => !img.naturalWidth)) throw Error('请检查原型的内部元素、嵌入页或缺失图片');
+          checkText([body.innerText,...[...body.querySelectorAll('input,textarea,select')].map(el => el.value || el.placeholder || '')].join('\n'),page.title);
+        }
+        const height = external ? Math.max(page.viewport.height,frameDocument.documentElement.scrollHeight) : page.viewport.height;
+        const canvas = await html2canvas(frameDocument.body, { width:page.viewport.width, height, windowWidth:page.viewport.width, windowHeight:page.viewport.height, scrollX:0, scrollY:0, x:0, y:0, scale:1, useCORS:true, allowTaint:false, backgroundColor:background, logging:false });
         resolve(canvas.toDataURL('image/png'));
-      } catch (error) { reject(error); } finally { frame.remove(); }
+      } catch (error) { reject(error); } finally { cleanup(); }
     };
-    frame.onerror = () => { frame.remove(); reject(new Error(`无法加载 ${page.title}`)); };
+    frame.onerror = () => { cleanup(); reject(new Error(`无法加载 ${page.title}`)); };
+    frame.src = `/content/${encodeURI(page.file)}?capture=${Date.now()}`;
+    document.body.appendChild(frame);
   });
 }
 
@@ -880,7 +972,9 @@ async function inlineFrameStyles(frameDocument) {
     const style = frameDocument.createElement('style');
     style.dataset.exportStylesheet = link.href;
     style.textContent = css;
-    link.after(style);
+    // A clone can resolve the original relative link against the host URL.
+    style.media = link.media;
+    link.replaceWith(style);
   }
 }
 
@@ -892,13 +986,15 @@ function rebaseCssUrls(css, stylesheetUrl) {
   });
 }
 
-async function waitForFrameAssets(frameWindow, frameDocument) {
+async function waitForFrameAssets(frameDocument) {
+  for (const image of frameDocument.images) image.loading = 'eager';
   await frameDocument.fonts?.ready;
   await Promise.all([...frameDocument.images].map(async (image) => {
     if (image.complete) { try { await image.decode?.(); } catch {} return; }
     await new Promise((resolve) => { image.addEventListener('load', resolve, { once:true }); image.addEventListener('error', resolve, { once:true }); });
   }));
-  await new Promise((resolve) => frameWindow.requestAnimationFrame(() => frameWindow.requestAnimationFrame(resolve)));
+  // Offscreen child frames can be suspended in WebKit. Wait on the visible host instead.
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 }
 
 function loadFrameHtml2Canvas(frameWindow, frameDocument) {
@@ -937,8 +1033,12 @@ async function refreshExternalChanges() {
 }
 
 function closeMenu() {
+  if (!$('#nav').classList.contains('open')) return;
   $('#nav').classList.remove('open');
   $('#menu').setAttribute('aria-expanded', 'false');
+  $('#nav-dismiss').hidden = true;
+  $('.shell').inert = false;
+  if ($('#menu').getClientRects().length) $('#menu').focus({preventScroll:true});
 }
 
 function bind() {
@@ -953,17 +1053,17 @@ function bind() {
     if ($('#nav').classList.contains('open')) return closeMenu();
     $('#nav').classList.add('open');
     $('#menu').setAttribute('aria-expanded', 'true');
-    $('.nav-item.active')?.focus();
+    $('#nav-dismiss').hidden = false;
+    $('.shell').inert = true;
+    ($('.nav-item.active') || $('#nav-close')).focus();
   };
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && $('#nav').classList.contains('open')) {
       closeMenu();
-      $('#menu').focus();
     }
   });
-  document.addEventListener('click', event => {
-    if (!event.target.closest('#nav,#menu')) closeMenu();
-  });
+  $('#nav-close').onclick = $('#nav-dismiss').onclick = closeMenu;
+  matchMedia('(max-width:1150px)').addEventListener('change', closeMenu);
   $$('.tab').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
   $('#page-select').addEventListener('change', (event) => selectPage(event.target.value));
   $('#open-example').addEventListener('click', async () => {
@@ -987,12 +1087,13 @@ function bind() {
   $('#editor').addEventListener('cancel', guardClose);
   $('#editor form').addEventListener('submit', guardClose);
   window.addEventListener('beforeunload', event => {
-    if (state.editorDirty || ($('#feedback-dialog').open && $('#feedback-message').value) || ($('#note-dialog').open && ($('#note-title').value || $('#note-body').value))) { event.preventDefault(); event.returnValue = true; }
+    if (state.editorDirty || ($('#feedback-dialog').open && feedbackDirty()) || ($('#note-dialog').open && noteDirty())) { event.preventDefault(); event.returnValue = true; }
   });
   $('#editor-content').addEventListener('input', () => {
-    state.editorDirty = true;
-    $('#editor-status').textContent = '未保存';
+    state.editorDirty = $('#editor-content').value !== state.editorBase;
+    $('#editor-status').textContent = !$('#conflict').hidden ? '保存冲突，草稿已保留' : state.editorDirty ? '未保存' : '';
   });
+  $('#delivery-preview').addEventListener('click',previewDelivery);
   $('#export-button').addEventListener('click', openExportDialog);
   $('#export-bundle-button').addEventListener('click', () => { exportModule(); });
   $('#export-copy-button').addEventListener('click', copyFeishuNotionMarkdown);

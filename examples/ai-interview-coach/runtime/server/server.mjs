@@ -1,9 +1,11 @@
+import { execFileSync } from 'node:child_process';
+
 import { checkReferences } from '../public/trace.mjs';
 import http from 'node:http';
 import { annotationTable } from '../public/export-markdown.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { reviewState, assertAnnotations, assertManifest, assertEditable, loadManifest, runtimeDir, safeRelative, workspace } from './lib.mjs';
+import { recipientData, reviewState, assertAnnotations, assertManifest, assertEditable, loadManifest, runtimeDir, safeRelative, workspace } from './lib.mjs';
 
 const port = Number(process.env.PORT || 4173);
 const publicDir = path.join(runtimeDir, 'public');
@@ -56,6 +58,16 @@ function dataUrlToBuffer(value) {
   return png;
 }
 
+function deliveryPreview() {
+  try {
+    execFileSync(process.execPath, [path.join(runtimeDir,'server/validate.mjs'),'--delivery'],
+      {cwd:workspace,stdio:'pipe',timeout:10000});
+  } catch {
+    throw Error('交付检查未通过。请运行 npm run validate -- --delivery 查看待处理项。');
+  }
+  return recipientData(loadManifest());
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     // A loopback listener alone does not establish the browser's request origin.
@@ -73,6 +85,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (req.method === 'GET' && url.pathname === '/api/manifest') return json(res, 200, loadManifest());
+    if (req.method === 'GET' && url.pathname === '/api/delivery') return json(res,200,deliveryPreview());
     if (req.method === 'GET' && url.pathname === '/api/export-review') {
       const manifest = loadManifest();
       const module = manifest.modules.find(m => m.id === url.searchParams.get('id'));

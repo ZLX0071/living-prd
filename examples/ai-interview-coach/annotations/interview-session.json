@@ -8,6 +8,8 @@
       "x": 0.78,
       "y": 0.11,
       "target": "#session-progress",
+      "external": true,
+      "requirementId": "F-int-01",
       "title": "进度与软计时",
       "content": "对应 PRD §F-int-01：整场 25 分钟软计时，超时仅提醒不强断（CR-int-05）；额度规则见 CR-int-03。",
       "status": "active"
